@@ -22,6 +22,13 @@
       "when": 1797579311564,
       "tag": "0002_idt_backtests",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797580841214,
+      "tag": "0003_idt_owner_only_shared_reads",
+      "breakpoints": true
     }
   ]
 }
