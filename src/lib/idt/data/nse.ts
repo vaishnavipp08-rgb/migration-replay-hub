@@ -2,10 +2,19 @@
 // Public NSE endpoints: corporate announcements, F&O ban list, bulk/block deals, insider (PIT) disclosures and
 // quarterly results. These are unofficial JSON endpoints behind nseindia.com. They need a cookie handshake with a
 // browser-like User-Agent and may rate limit or change shape; every caller degrades independently of the trading tools.
-import { DataError, addDays, dateOf, type J } from "../engine/util";
+import type { ChainRow, OptionChain, OptionQuote } from "../engine/fno";
+import { DataError, addDays, at, dateOf, type J } from "../engine/util";
 
 const HOME = "https://www.nseindia.com";
 const BAN_CSV = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** 2026-12-22 -> 22-Dec-2026, the way NSE writes expiry dates. */
+export const nseDate = (d: string) => `${d.slice(8, 10)}-${MONTHS[Number(d.slice(5, 7)) - 1]}-${d.slice(0, 4)}`;
+
+// The site's cookies are shared between requests for a few minutes so each call does not repeat the handshake.
+let sharedCookie: { value: string; at: number } | null = null;
+const COOKIE_TTL = 4 * 60_000;
 
 const ddmmyyyy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 
@@ -23,9 +32,14 @@ export class NSE {
 
   private async prime(): Promise<void> {
     if (this.cookie !== null) return;
+    if (sharedCookie && Date.now() - sharedCookie.at < COOKIE_TTL) {
+      this.cookie = sharedCookie.value;
+      return;
+    }
     try {
       const resp = await this.fetchFn(HOME, { headers: this.headers(), signal: AbortSignal.timeout(15_000) });
       this.cookie = resp.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      if (this.cookie) sharedCookie = { value: this.cookie, at: Date.now() };
     } catch (exc) {
       throw new DataError(`NSE handshake failed: ${exc instanceof Error ? exc.message : String(exc)}`);
     }
@@ -43,6 +57,10 @@ export class NSE {
       resp = await this.fetchFn(full, { headers: this.headers(), signal: AbortSignal.timeout(20_000) });
     } catch (exc) {
       throw new DataError(`NSE request failed: ${exc instanceof Error ? exc.message : String(exc)}`);
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      sharedCookie = null;
+      this.cookie = null;
     }
     if (resp.status !== 200) throw new DataError(`NSE ${name}: HTTP ${resp.status} (endpoint may be rate limited or changed)`);
     const text = await resp.text();
@@ -93,11 +111,64 @@ export class NSE {
       mode: r.acqMode ?? null, from: r.acqfromDt ?? null, to: r.acqtoDt ?? null, intimated: r.intimDt ?? null }));
   }
 
+  /** The raw option-chain answer for one expiry: the current endpoint first, the older one if that fails. */
+  async optionChainRaw(symbol: string, expiry: string, index: boolean): Promise<J> {
+    const sym = symbol.toUpperCase();
+    try {
+      return await this.get("option_chain", `${HOME}/api/option-chain-v3`, { type: index ? "Indices" : "Equity", symbol: sym, expiry: nseDate(expiry) });
+    } catch (e) {
+      if (!(e instanceof DataError)) throw e;
+      return this.get("option_chain", `${HOME}/api/option-chain-${index ? "indices" : "equities"}`, { symbol: sym });
+    }
+  }
+
+  /** Market option chain (premiums, IV, open interest) as published on the NSE website. No Greeks: the caller derives them. */
+  async optionChain(symbol: string, expiry: string, index: boolean): Promise<OptionChain> {
+    return parseNseChain(await this.optionChainRaw(symbol, expiry, index), symbol.toUpperCase(), expiry);
+  }
+
   async results(symbol: string): Promise<J[]> {
     const data = await this.get("results", `${HOME}/api/results-comparision`, { symbol: symbol.toUpperCase() });
     const rows: J[] = Array.isArray(data) ? data : (data?.resCmpData ?? []);
     return rows.map(normaliseResult);
   }
+}
+
+function nseQuote(raw: J): OptionQuote | null {
+  if (!raw || typeof raw !== "object") return null;
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const ltp = n(raw.lastPrice);
+  const oi = Math.trunc(n(raw.openInterest));
+  return { ltp, iv: n(raw.impliedVolatility), oi, prev_oi: oi - Math.trunc(n(raw.changeinOpenInterest)), volume: Math.trunc(n(raw.totalTradedVolume)),
+           prev_close: ltp ? ltp - n(raw.change) : 0, delta: 0, gamma: 0, theta: 0, vega: 0,
+           bid: n(raw.buyPrice1 ?? raw.bidprice), ask: n(raw.sellPrice1 ?? raw.askPrice), security_id: "" };
+}
+
+/** "18-Dec-2026 14:30:00" (IST) -> epoch ms, or null. */
+function nseTime(text: unknown): number | null {
+  const m = /^(\d{2})-([A-Za-z]{3})-(\d{4}) (\d{2}:\d{2})/.exec(String(text ?? ""));
+  if (!m) return null;
+  const month = MONTHS.findIndex((x) => x.toLowerCase() === m[2]!.toLowerCase());
+  return month < 0 ? null : at(`${m[3]}-${String(month + 1).padStart(2, "0")}-${m[1]}`, m[4]!);
+}
+
+/** Keeps the rows of one expiry. Rows that name another expiry are dropped; rows that name none are kept. */
+export function parseNseChain(body: J, underlying: string, expiry: string): OptionChain {
+  const want = nseDate(expiry).toUpperCase();
+  const all: J[] = body?.records?.data ?? body?.filtered?.data ?? [];
+  const rows: ChainRow[] = [];
+  for (const r of Array.isArray(all) ? all : []) {
+    const named = r?.expiryDates ?? r?.expiryDate ?? r?.CE?.expiryDate ?? r?.PE?.expiryDate;
+    if (typeof named === "string" && named && named.toUpperCase() !== want) continue;
+    const strike = Number(r?.strikePrice);
+    if (!(strike > 0)) continue;
+    const ce = nseQuote(r.CE);
+    const pe = nseQuote(r.PE);
+    if (ce || pe) rows.push({ strike, ce, pe });
+  }
+  rows.sort((a, b) => a.strike - b.strike);
+  const spot = Number(body?.records?.underlyingValue ?? all[0]?.CE?.underlyingValue ?? all[0]?.PE?.underlyingValue ?? 0);
+  return { underlying, expiry, spot: Number.isFinite(spot) ? spot : 0, rows, ts: nseTime(body?.records?.timestamp), source: "nse" };
 }
 
 function pick(row: J, ...needles: string[]): number | null {

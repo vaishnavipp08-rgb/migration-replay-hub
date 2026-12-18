@@ -1,13 +1,20 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Free delayed prices for Indian indices and NSE shares, read from Yahoo Finance's public chart feed.
-// It needs no account. It carries prices and history only: no option chains, margins or funds, and
-// intraday history reaches back about 60 days (7 days for 1-minute bars). Prices can lag the exchange.
-import type { OptionChain } from "../engine/fno";
+// It needs no account. It carries prices and history only: no margins or funds, and intraday history
+// reaches back about 60 days (7 days for 1-minute bars). Prices can lag the exchange.
+//
+// Option chains (not in the original Python project, which only read them from Dhan): the market chain is
+// read from the NSE website when it answers. When it does not (BSE underlyings, or NSE refusing the request)
+// the chain is ESTIMATED: the exchange's real strikes, expiries and lot sizes, with premiums from the
+// Black-Scholes model. An estimated chain is always marked `estimated` and carries no open interest.
+import * as fno from "../engine/fno";
+import type { ChainRow, OptionChain, OptionQuote } from "../engine/fno";
 import type { Bar } from "../engine/indicators";
-import { indexInfo } from "../engine/market";
+import { indexInfo, yearsToExpiry } from "../engine/market";
 import { DataError, MIN, addDays, at, dateOf, minutesOfDay, rnd, type J } from "../engine/util";
 import type { Instrument, MarketData, Quote } from "./base";
 import type { Instruments } from "./instruments";
+import type { NSE } from "./nse";
 
 const BASE = "https://query1.finance.yahoo.com/v8/finance/chart/";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
@@ -18,6 +25,32 @@ const INDEX_TICKERS: Record<string, string> = {
 const INTRADAY_DAYS: Record<number, number> = { 1: 7, 5: 59, 15: 59, 30: 59, 60: 700 };
 const TTL = 20_000;
 const NEEDS_BROKER = "a connected Dhan account: the free delayed feed carries index and share prices only";
+const CHAIN_TTL = 30_000;
+const OPTION_SYMBOL = /^(\S+) (\d{4}-\d{2}-\d{2}) (\d+(?:\.\d+)?) (CE|PE)$/;
+const OPTION_TICK = 0.05;
+
+const chainCache = new Map<string, { at: number; value: Promise<OptionChain> }>();
+
+/** Annualised volatility from daily closes: the sample deviation of the last `n` daily log returns. */
+export function realisedVol(closes: number[], n = 20): number | null {
+  const tail = closes.filter((c) => c > 0).slice(-(n + 1));
+  if (tail.length < 11) return null;
+  const rets: number[] = [];
+  for (let i = 1; i < tail.length; i++) rets.push(Math.log((tail[i] as number) / (tail[i - 1] as number)));
+  const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+  const variance = rets.reduce((a, b) => a + (b - mean) ** 2, 0) / (rets.length - 1);
+  const vol = Math.sqrt(variance * 252);
+  return vol > 0 ? vol : null;
+}
+
+/** Fills the Greeks of a market quote from its own IV (or the IV implied by its price when none is published). */
+function withGreeks(q: OptionQuote | null, spot: number, strike: number, t: number, r: number, kind: "CE" | "PE"): OptionQuote | null {
+  if (!q || q.ltp <= 0 || spot <= 0) return q;
+  const sigma = q.iv > 0 ? q.iv / 100 : fno.impliedVol(q.ltp, spot, strike, t, r, kind);
+  if (!sigma) return q;
+  const g = fno.greeks(spot, strike, t, r, sigma, kind);
+  return { ...q, iv: q.iv > 0 ? q.iv : rnd(sigma * 100), delta: g.delta, gamma: g.gamma, theta: g.theta, vega: g.vega };
+}
 
 // Answers are kept for a few seconds so one screen does not ask for the same series several times.
 const cache = new Map<string, { at: number; value: Promise<J> }>();
@@ -76,7 +109,8 @@ export function fillShortGaps(bars: Bar[], barMinutes: number, max = 3): Bar[] {
 export class YahooData implements MarketData {
   parallel = true;
 
-  constructor(public instruments: Instruments, private fetchFn: typeof fetch = (input, init) => fetch(input, init), private now: () => number = Date.now) {}
+  constructor(public instruments: Instruments, private fetchFn: typeof fetch = (input, init) => fetch(input, init), private now: () => number = Date.now,
+              private chains: { nse?: NSE | null; riskFree?: number } = {}) {}
 
   private chart(symbol: string, query: string): Promise<J> {
     const url = `${BASE}${encodeURIComponent(ticker(symbol))}?${query}`;
@@ -130,6 +164,18 @@ export class YahooData implements MarketData {
   async quote(symbols: string[]): Promise<Record<string, Quote>> {
     const out: Record<string, Quote> = {};
     await Promise.all(symbols.map(async (s) => {
+      const opt = OPTION_SYMBOL.exec(s.toUpperCase().trim());
+      if (opt) {
+        try {
+          const ch = await this.optionChain(opt[1] as string, opt[2] as string);
+          const row = fno.chainRow(ch, Number(opt[3]));
+          const leg = row ? (opt[4] === "CE" ? row.ce : row.pe) : null;
+          if (leg && leg.ltp > 0) out[s] = { symbol: s, ltp: leg.ltp, open: 0, high: 0, low: 0, close: leg.prev_close, ts: ch.ts };
+        } catch (e) {
+          if (!(e instanceof DataError)) throw e;
+        }
+        return;
+      }
       let meta: J;
       try {
         meta = (await this.chart(s, "interval=1d&range=5d")).chart.result[0].meta;
@@ -153,12 +199,83 @@ export class YahooData implements MarketData {
              lot_size: 1, tick_size: 0.05, trading_symbol: text, underlying: text, expiry: null, strike: null, option_type: null };
   }
 
-  expiries(): Promise<string[]> {
-    return Promise.reject(new DataError(`Option expiries need ${NEEDS_BROKER}.`));
+  async expiries(underlying: string): Promise<string[]> {
+    const today = dateOf(this.now());
+    const rows = await this.instruments.optionRows(underlying);
+    const out = [...new Set(rows.map((r) => r[5]).filter((e): e is string => !!e && e >= today))].sort();
+    if (!out.length) throw new DataError(`No option contracts for ${underlying.toUpperCase()} in the exchange contract list.`);
+    return out;
   }
-  optionChain(): Promise<OptionChain> {
-    return Promise.reject(new DataError(`The option chain needs ${NEEDS_BROKER}.`));
+
+  /** The market chain from the NSE website when it answers, otherwise an estimated one (see the file header). */
+  optionChain(underlying: string, expiry: string): Promise<OptionChain> {
+    const info = indexInfo(underlying);
+    const name = info ? info.name : underlying.toUpperCase().trim();
+    const key = `${name}|${expiry}|${this.chains.nse ? "m" : "e"}`;
+    const hit = chainCache.get(key);
+    if (hit && this.now() - hit.at < CHAIN_TTL) return hit.value;
+    const value = (async () => {
+      const r = this.chains.riskFree ?? 0.065;
+      const t = yearsToExpiry(expiry, this.now());
+      let reason = "the market option chain is not switched on";
+      if (this.chains.nse && info && info.exchange !== "NSE") {
+        reason = `there is no free market option chain for ${info.exchange} contracts`;
+      } else if (this.chains.nse) {
+        try {
+          const ch = await this.chains.nse.optionChain(name, expiry, !!info);
+          if (ch.rows.length && ch.spot > 0) {
+            return { ...ch, rows: ch.rows.map((row) => ({ strike: row.strike, ce: withGreeks(row.ce, ch.spot, row.strike, t, r, "CE"),
+                                                          pe: withGreeks(row.pe, ch.spot, row.strike, t, r, "PE") })) };
+          }
+          reason = "the NSE website returned no rows for this expiry";
+        } catch (e) {
+          if (!(e instanceof DataError)) throw e;
+          reason = "the NSE website did not answer";
+        }
+      }
+      return this.modelChain(name, expiry, t, r, reason);
+    })();
+    chainCache.set(key, { at: this.now(), value });
+    value.catch(() => chainCache.delete(key));
+    if (chainCache.size > 60) for (const [k, v] of chainCache) if (this.now() - v.at >= CHAIN_TTL) chainCache.delete(k);
+    return value;
   }
+
+  /** NIFTY uses India VIX (the market's own 30-day figure); everything else its 20-day realised volatility. */
+  private async volatility(name: string): Promise<{ vol: number; source: string }> {
+    if (name === "NIFTY") {
+      const vix = (await this.quote(["INDIAVIX"]))["INDIAVIX"];
+      if (vix && vix.ltp > 0) return { vol: vix.ltp / 100, source: "India VIX" };
+    }
+    const today = dateOf(this.now());
+    const vol = realisedVol((await this.candles(name, "D", addDays(today, -60), today)).map((b) => b.close));
+    if (!vol) throw new DataError(`Not enough daily prices for ${name} to estimate option premiums.`);
+    return { vol, source: `${name}'s 20-day realised volatility` };
+  }
+
+  private async modelChain(name: string, expiry: string, t: number, r: number, reason: string): Promise<OptionChain> {
+    const contracts = (await this.instruments.optionRows(name)).filter((row) => row[5] === expiry);
+    if (!contracts.length) throw new DataError(`No ${name} option contracts expire on ${expiry} in the exchange contract list.`);
+    const q = (await this.quote([name]))[name];
+    if (!q || !(q.ltp > 0)) throw new DataError(`The delayed price feed has no price for ${name}, so its options cannot be estimated.`);
+    const { vol, source } = await this.volatility(name);
+    const byStrike = new Map<number, ChainRow>();
+    for (const row of contracts) {
+      const strike = row[6];
+      const kind = row[7] as "CE" | "PE";
+      const price = Math.max(OPTION_TICK, rnd(Math.round(fno.bsPrice(q.ltp, strike, t, r, vol, kind) / OPTION_TICK) * OPTION_TICK));
+      const g = fno.greeks(q.ltp, strike, t, r, vol, kind);
+      const quote: OptionQuote = { ltp: price, iv: rnd(vol * 100), oi: 0, prev_oi: 0, volume: 0, prev_close: 0, delta: g.delta, gamma: g.gamma,
+                                   theta: g.theta, vega: g.vega, bid: price, ask: price, security_id: row[2] };
+      const entry = byStrike.get(strike) ?? { strike, ce: null, pe: null };
+      if (kind === "CE") entry.ce = quote;
+      else entry.pe = quote;
+      byStrike.set(strike, entry);
+    }
+    return { underlying: name, expiry, spot: q.ltp, rows: [...byStrike.values()].sort((a, b) => a.strike - b.strike), ts: q.ts,
+             estimated: { vol_pct: rnd(vol * 100), vol_source: source, reason } };
+  }
+
   funds(): Promise<J> {
     return Promise.reject(new DataError(`Broker funds need ${NEEDS_BROKER}.`));
   }

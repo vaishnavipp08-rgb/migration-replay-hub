@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/idt/api";
 import type { Chain, OptionSide } from "@/lib/idt/types";
 import { compact, num, pct } from "@/lib/idt/format";
-import { Badge, Card, ErrorBox, Loading, PageHead, Seg, Stat } from "../ui";
+import { Badge, Card, ErrorBox, EstimateNote, Loading, PageHead, Seg, SourceBadge, Stat } from "../ui";
 import { OIChart } from "../charts/OIChart";
 
 export const UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"];
@@ -21,9 +21,14 @@ function OIBar({ value, max, color, align }: { value: number; max: number; color
   );
 }
 
-function Side({ s, max, color, align }: { s?: OptionSide | undefined; max: number; color: string; align: "left" | "right" }) {
+function Side({ s, max, color, align, est }: { s?: OptionSide | undefined; max: number; color: string; align: "left" | "right"; est: boolean }) {
   if (!s) return <td colSpan={4} className="muted">—</td>;
-  const cells = [
+  const cells = est ? [
+    <td key="bar" className="muted">—</td>,
+    <td key="chg" className="muted">—</td>,
+    <td key="iv" className="text-2">{num(s.iv, 1)}</td>,
+    <td key="ltp"><b>{num(s.ltp)}</b></td>,
+  ] : [
     <td key="bar"><OIBar value={s.oi} max={max} color={color} align={align === "left" ? "right" : "left"} /><div className="small muted">{compact(s.oi)}</div></td>,
     <td key="chg" className={s.oi_change >= 0 ? "up" : "down"}>{s.oi_change >= 0 ? "+" : ""}{compact(s.oi_change)}</td>,
     <td key="iv" className="text-2">{num(s.iv, 1)}</td>,
@@ -42,6 +47,7 @@ export function Options() {
     queryFn: () => api<Chain>(`/chain/${underlying}?strikes=12${expiry ? `&expiry=${expiry}` : ""}`),
   });
   const c = chain.data;
+  const est = c?.source?.timing === "estimated";
   const maxOI = c ? Math.max(...c.table.flatMap((r) => [r.ce?.oi ?? 0, r.pe?.oi ?? 0])) : 0;
 
   return (
@@ -51,6 +57,7 @@ export function Options() {
         sub={c ? `${c.underlying} · expiry ${c.expiry} · ${num(c.days_to_expiry, 1)} days · lot ${c.lot_size}` : "OI, PCR, max pain, IV"}
         right={
           <>
+            <SourceBadge source={c?.source} />
             <Seg value={underlying} onChange={(u) => { setUnderlying(u); setExpiry(""); }} options={UNDERLYINGS.map((u) => ({ value: u, label: u }))} />
             <select className="select" value={expiry} onChange={(e) => setExpiry(e.target.value)} aria-label="Expiry">
               <option value="">Nearest expiry</option>
@@ -63,18 +70,22 @@ export function Options() {
       {!c && chain.isLoading && <Loading h={360} />}
       {c && (
         <div className="stack">
+          <EstimateNote source={c.source} />
           <Card>
             <div className="stats">
               <Stat k="Spot" v={num(c.spot)} />
               <Stat k="ATM IV" v={c.atm_iv != null ? `${num(c.atm_iv, 1)}%` : "—"} />
-              <Stat k="PCR (OI)" v={num(c.pcr.oi, 2)} hint={`Δ OI PCR ${num(c.pcr.oi_change, 2)}`} />
-              <Stat k="Max pain" v={num(c.max_pain, 0)} hint={pct(c.max_pain_distance_pct)} />
+              <Stat k="PCR (OI)" v={num(c.pcr.oi, 2)} hint={est ? "needs market data" : `Δ OI PCR ${num(c.pcr.oi_change, 2)}`} />
+              <Stat k="Max pain" v={num(c.max_pain, 0)} hint={est ? "needs market data" : pct(c.max_pain_distance_pct)} />
               <Stat k="Expected move" v={`± ${num(c.expected_move.points, 0)}`} hint={`${num(c.expected_move.range[0], 0)} – ${num(c.expected_move.range[1], 0)}`} />
               <Stat k="ATM straddle" v={num(c.atm_straddle)} />
             </div>
-            <p className="small text-2" style={{ margin: "14px 0 0" }}>Positioning: {c.bias}. A description of where open interest sits, not a prediction.</p>
+            <p className="small text-2" style={{ margin: "14px 0 0" }}>
+              {est ? "Positioning (open interest, PCR, max pain) is not shown: it needs a market option chain."
+                : `Positioning: ${c.bias}. A description of where open interest sits, not a prediction.`}
+            </p>
           </Card>
-          <div className="grid grid-2">
+          {!est && <div className="grid grid-2">
             <Card title="Resistance — call writers">
               {c.walls.resistance.map((w) => (
                 <div key={w.strike} className="row between num" style={{ padding: "6px 0" }}><b>{num(w.strike, 0)}</b><span className="text-2">{compact(w.oi)} OI · +{compact(w.oi_change)}</span></div>
@@ -85,10 +96,10 @@ export function Options() {
                 <div key={w.strike} className="row between num" style={{ padding: "6px 0" }}><b>{num(w.strike, 0)}</b><span className="text-2">{compact(w.oi)} OI · +{compact(w.oi_change)}</span></div>
               ))}
             </Card>
-          </div>
-          <Card title="Open interest by strike" right={<Seg value={mode} onChange={setMode} options={[{ value: "oi", label: "OI" }, { value: "change", label: "Change" }]} />}>
+          </div>}
+          {!est && <Card title="Open interest by strike" right={<Seg value={mode} onChange={setMode} options={[{ value: "oi", label: "OI" }, { value: "change", label: "Change" }]} />}>
             <OIChart chain={c} mode={mode} />
-          </Card>
+          </Card>}
           <Card title="Chain">
             <div className="table-wrap">
               <table className="table">
@@ -104,11 +115,11 @@ export function Options() {
                     const atm = r.strike === c.atm;
                     return (
                       <tr key={r.strike} style={atm ? { background: "var(--accent-soft)" } : undefined}>
-                        <Side s={r.ce} max={maxOI} color="var(--series-1)" align="left" />
+                        <Side s={r.ce} max={maxOI} color="var(--series-1)" align="left" est={est} />
                         <td style={{ textAlign: "center", fontWeight: 700, background: r.strike < c.spot ? "var(--surface-2)" : undefined }}>
                           {num(r.strike, 0)}{atm && <div><Badge tone="accent">ATM</Badge></div>}
                         </td>
-                        <Side s={r.pe} max={maxOI} color="var(--series-2)" align="right" />
+                        <Side s={r.pe} max={maxOI} color="var(--series-2)" align="right" est={est} />
                       </tr>
                     );
                   })}

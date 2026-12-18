@@ -159,6 +159,15 @@ export class Instruments {
     return row[8] || 1;
   }
 
+  /** Every listed option contract of an underlying, from the exchange contract list. */
+  async optionRows(underlying: string): Promise<Row[]> {
+    const info = indexInfo(underlying);
+    const name = info ? info.name : underlying.toUpperCase();
+    let d = await this.rows(`D:${info ? info.exchange : "NSE"}:${name}`);
+    if (!d.length && !info) d = await this.rows(`D:BSE:${name}`);
+    return d.filter((r) => r[7] === "CE" || r[7] === "PE");
+  }
+
   async fnoStocks(): Promise<string[]> {
     return (await this.load("FNO")) as string[];
   }

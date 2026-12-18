@@ -56,7 +56,17 @@ export function Seg<T extends string | number>({ value, options, onChange }: { v
 /** Says where the prices come from and how fresh they are: live, delayed or demo. */
 export function SourceBadge({ source }: { source?: { timing: string; label: string; note: string } | undefined }) {
   if (!source) return null;
-  return <span className={`badge ${source.timing === "live" ? "up" : source.timing === "delayed" ? "warn" : "accent"}`} title={source.note}>{source.label}</span>;
+  return <span className={`badge ${source.timing === "live" ? "up" : source.timing === "delayed" ? "warn" : source.timing === "estimated" ? "down" : "accent"}`} title={source.note}>{source.label}</span>;
+}
+
+/** A plain-words warning shown wherever option premiums are model estimates instead of market quotes. */
+export function EstimateNote({ source }: { source?: { timing: string; note: string } | null | undefined }) {
+  if (!source || source.timing !== "estimated") return null;
+  return (
+    <div className="error" role="note" style={{ marginBottom: 16 }}>
+      <b>Estimated premiums — not market prices.</b> {source.note}
+    </div>
+  );
 }
 
 export function Loading({ h = 120 }: { h?: number }) {

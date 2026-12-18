@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/idt/api";
 import type { StrategyResult } from "@/lib/idt/types";
 import { num, rupees, signedRupees } from "@/lib/idt/format";
-import { Badge, Card, ErrorBox, Loading, PageHead, Seg, Stat } from "../ui";
+import { Badge, Card, ErrorBox, EstimateNote, Loading, PageHead, Seg, SourceBadge, Stat } from "../ui";
 import { PayoffChart } from "../charts/PayoffChart";
 import { UNDERLYINGS } from "./Options";
 
@@ -68,8 +68,9 @@ export function Strategy() {
 
   return (
     <>
-      <PageHead title="Strategy builder" sub="Payoff, breakevens, Greeks and margin before you commit" />
+      <PageHead title="Strategy builder" sub="Payoff, breakevens, Greeks and margin before you commit" right={<SourceBadge source={r?.source} />} />
       <ErrorBox error={templates.error ?? exp.error} />
+      <EstimateNote source={r?.source} />
       <p className="small text-2" style={{ margin: "-10px 0 16px" }}>
         Option strategies are built from the current option chain. Past option prices are not available, so they cannot be replayed on history: to test one, press “Use for trade” and run the Time Machine in Trade → Odds, which simulates it over thousands of sessions.
         The rule-based entry strategies can be tested on real history in <Link to="/backtest" style={{ color: "var(--accent)", fontWeight: 600 }}>Backtest</Link>.

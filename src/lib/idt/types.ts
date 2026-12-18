@@ -65,6 +65,9 @@ export interface OptionSide {
 
 export interface ChainRow { strike: number; ce?: OptionSide; pe?: OptionSide }
 
+/** Where a price came from and how fresh it is; `estimated` means a model value, not a market quote. */
+export interface PriceSource { id: string; timing: string; label: string; note: string }
+
 export interface Chain {
   underlying: string;
   expiry: string;
@@ -75,8 +78,10 @@ export interface Chain {
   atm_straddle: number;
   expected_move: { points: number; range: [number, number] };
   pcr: { oi: number | null; volume: number | null; oi_change: number | null; ce_oi: number; pe_oi: number };
-  max_pain: number;
-  max_pain_distance_pct: number;
+  max_pain: number | null;
+  max_pain_distance_pct: number | null;
+  source?: PriceSource;
+  estimated?: { vol_pct: number; vol_source: string; reason: string } | null;
   walls: {
     resistance: { strike: number; oi: number; oi_change: number }[];
     support: { strike: number; oi: number; oi_change: number }[];
@@ -99,6 +104,8 @@ export interface Leg {
 }
 
 export interface StrategyResult {
+  source?: PriceSource;
+  estimated?: { vol_pct: number; vol_source: string; reason: string } | null;
   name: string;
   underlying: string;
   expiry: string;
@@ -123,6 +130,7 @@ export interface StrategyResult {
 }
 
 export interface Plan {
+  premium_source?: PriceSource;
   symbol: string;
   kind: "equity" | "future" | "option" | "strategy";
   side: string;

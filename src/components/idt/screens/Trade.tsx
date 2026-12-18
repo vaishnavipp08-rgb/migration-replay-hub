@@ -110,6 +110,12 @@ function PlanCard({ p }: { p: Plan }) {
         <Stat k={`Reward / ${p.unit}`} v={rupees(p.reward_per_unit)} />
       </div>
       <p className="small muted" style={{ marginBottom: 0 }}>Square off by {p.squareoff} IST · {p.stop_rule} / {p.target_rule}</p>
+      {p.premium_source && (
+        <p className="small" style={{ margin: "8px 0 0", color: p.premium_source.timing === "estimated" ? "var(--down)" : "var(--text-2)" }}>
+          {p.premium_source.timing === "estimated" ? "Estimated premiums — not market prices. " : `Premiums: ${p.premium_source.label}. `}
+          {p.premium_source.timing === "estimated" && p.premium_source.note}
+        </p>
+      )}
     </Card>
   );
 }

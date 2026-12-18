@@ -31,6 +31,10 @@ export interface OptionChain {
   spot: number;
   rows: ChainRow[];
   ts: number | null;
+  /** Where the quotes came from when it is not the broker: "nse" for the exchange website. */
+  source?: string;
+  /** Set when premiums are model estimates rather than market quotes (no free market feed answered). */
+  estimated?: { vol_pct: number; vol_source: string; reason: string };
 }
 
 export const oiChange = (q: OptionQuote) => q.oi - q.prev_oi;

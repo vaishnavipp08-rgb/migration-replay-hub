@@ -39,18 +39,19 @@ export interface Store {
 
 /** Where prices come from, and how fresh they are. Shown on every screen that shows a price. */
 export interface SourceInfo {
-  id: "dhan" | "yahoo" | "demo";
-  timing: "live" | "delayed" | "demo";
+  id: "dhan" | "yahoo" | "demo" | "nse" | "model";
+  timing: "live" | "delayed" | "demo" | "estimated";
   label: string;
   note: string;
 }
 
-export const SOURCES: Record<SourceInfo["id"], SourceInfo> = {
+export const SOURCES: Record<"dhan" | "yahoo" | "demo", SourceInfo> = {
   dhan: { id: "dhan", timing: "live", label: "Live · Dhan", note: "Live prices from your Dhan account." },
   yahoo: { id: "yahoo", timing: "delayed", label: "Delayed · Yahoo Finance",
            note: "Real exchange prices from Yahoo Finance's free public feed. They can lag the exchange by up to 15 minutes, " +
              "intraday history reaches back about 60 days, a bar the feed leaves out is carried forward from the previous price, " +
-             "and there are no option chains or broker margins." },
+             "and there are no broker margins. Option chains come from the NSE website when it answers and are otherwise estimated " +
+             "with a pricing model; each option screen says which." },
   demo: { id: "demo", timing: "demo", label: "Demo · recorded session",
           note: "A recorded practice session with the market clock held at 09:45 IST. These are not today's prices." },
 };
@@ -254,6 +255,23 @@ export async function indexBoard(ctx: Ctx): Promise<J> {
   return { as_of: iso(ctx.now), prices_as_of: stamps[stamps.length - 1] ?? null, source: sourceOf(ctx), indices: board };
 }
 
+/** Says where an option chain's premiums came from. An estimated chain is never described as market data. */
+export function chainSource(ctx: Ctx, ch: fno.OptionChain): SourceInfo {
+  if (ch.estimated) {
+    return { id: "model", timing: "estimated", label: "Estimated · pricing model",
+             note: `These premiums are NOT market quotes. They are calculated with the Black-Scholes model from the delayed ${ch.underlying} price ` +
+               `and ${ch.estimated.vol_source} (${ch.estimated.vol_pct}%), the same for every strike, so real premiums will differ, most of all ` +
+               "far from the current price. Strikes, expiries and lot sizes are the exchange's real contract list. Open interest, PCR and max pain " +
+               `are not available. Used because ${ch.estimated.reason}.` };
+  }
+  if (ch.source === "nse") {
+    return { id: "nse", timing: "delayed", label: "Delayed · NSE website",
+             note: "Premiums, implied volatility and open interest as published on the NSE website; they can lag the exchange by a few minutes. " +
+               "Greeks are calculated from the published implied volatility." };
+  }
+  return sourceOf(ctx);
+}
+
 export async function expiries(ctx: Ctx, underlying: string): Promise<J> {
   return { underlying: underlying.toUpperCase(), expiries: await ctx.data.expiries(underlying) };
 }
@@ -264,6 +282,16 @@ export async function chain(ctx: Ctx, underlying: string, expiry?: string | null
   if (!ch.rows.length) throw new DataError(`No option chain for ${underlying} ${exp}`);
   const analysis = fno.analyzeChain(ch, ctx.cfg.risk_free_rate, ctx.now, strikes);
   analysis.lot_size = await ctx.data.instruments.lotSize(ch.underlying);
+  analysis.source = chainSource(ctx, ch);
+  if (ch.estimated) {
+    // No market open interest behind an estimated chain: leave those figures empty instead of showing zeros.
+    analysis.estimated = ch.estimated;
+    analysis.pcr = { oi: null, volume: null, oi_change: null, ce_oi: 0, pe_oi: 0 };
+    analysis.max_pain = null;
+    analysis.max_pain_distance_pct = null;
+    analysis.walls = { resistance: [], support: [], fresh_call_writing: [], fresh_put_writing: [] };
+    analysis.bias = "not available without market open interest";
+  }
   await ctx.store.saveState("chain", analysis);
   return analysis;
 }
@@ -302,6 +330,7 @@ export async function strategy(ctx: Ctx, a: StrategyArgs): Promise<J> {
   const result: J = {
     name: a.name, underlying: ch.underlying, expiry: exp, spot: ch.spot, lot_size: lot, view: viewOf(a.name),
     legs: built.map((l) => ({ ...l })), analysis, greeks: strat.aggregateGreeks(built, ch.spot, now, cfg.risk_free_rate, lot),
+    source: chainSource(ctx, ch), estimated: ch.estimated ?? null,
   };
   try {
     result.margin = await data.margin(built.map((l) => ({ symbol: l.symbol, side: l.side > 0 ? "BUY" : "SELL",
@@ -442,6 +471,7 @@ export async function exitPlan(ctx: Ctx, a: PlanArgs): Promise<J> {
     const st = await store.loadState("strategy");
     if (!st) throw new DataError("No saved strategy. Build one in Strategy and press \"Use for trade\" first.");
     p = planMod.strategyPlan(st, a.stop || "maxloss-pct:50", a.target || "maxprofit-pct:60", cfg.squareoff);
+    if (st.source) p.premium_source = st.source;
     const setup = await store.loadState("setup");
     if (setup && setup.symbol === p.symbol && setup.state === "triggered") {
       p.trigger_time = setup.trigger_time ?? null;
@@ -492,6 +522,7 @@ export async function exitPlan(ctx: Ctx, a: PlanArgs): Promise<J> {
       for (const k of fno.strikes(ch)) if (Math.abs(k - setup.entry) < Math.abs(near - setup.entry)) near = k;
       const leg = strat.makeLeg(ch, near + (a.strike_offset ?? 0) * step * (want === "CE" ? 1 : -1), want, 1, 1);
       p = planMod.optionPlan(setup, leg, await data.instruments.lotSize(sym), stop, target, cfg.squareoff, cfg.risk_free_rate, now);
+      p.premium_source = chainSource(ctx, ch);
     } else {
       throw new UserError("kind must be equity, future, option or strategy");
     }

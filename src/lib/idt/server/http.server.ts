@@ -9,6 +9,7 @@ import { FixtureData } from "../data/fixture";
 import { Instruments } from "../data/instruments";
 import { NSE } from "../data/nse";
 import { YahooData } from "../data/yahoo";
+import { indexInfo } from "../engine/market";
 import * as svc from "../engine/service";
 import { STRATEGIES } from "../engine/strategy";
 import { DataError, UserError, addDays, at, iso, jsonable, type J } from "../engine/util";
@@ -74,8 +75,10 @@ async function context(db: Db, userId: string): Promise<svc.Ctx> {
   }
   const now = Date.now();
   if (source.id === "yahoo") {
-    const data = new YahooData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}));
-    return { cfg, now, data, nse: new NSE(cfg.nse_user_agent), store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
+    const nse = new NSE(cfg.nse_user_agent);
+    const data = new YahooData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}), undefined, undefined,
+                               { nse, riskFree: Number(cfg.risk_free_rate) });
+    return { cfg, now, data, nse, store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
   }
   const credentials = async (): Promise<[string, string]> => {
     const creds = currentCredentials(env, await sessions.load(), Date.now());
@@ -123,6 +126,19 @@ const ROUTES: [method: string, pattern: RegExp, handler: Handler][] = [
   ["GET", /^\/expiries\/([^/]+)$/, (c, m) => svc.expiries(c, symbol(m[1]!))],
   ["GET", /^\/chain\/([^/]+)$/, (c, m, q) => svc.chain(c, symbol(m[1]!), text(q.get("expiry"), "expiry", null),
     int(q.get("strikes"), "strikes", 10, 1, 60))],
+  ["GET", /^\/diagnostics\/chain\/([^/]+)$/, async (c, m) => {
+    const und = symbol(m[1]!).toUpperCase();
+    const exp = await svc.pickExpiry(c.data, und, null, iso(c.now).slice(0, 10));
+    try {
+      const body = await c.nse.optionChainRaw(und, exp, !!indexInfo(und));
+      const rows: J[] = body?.records?.data ?? body?.filtered?.data ?? [];
+      return { expiry: exp, keys: Object.keys(body ?? {}), record_keys: Object.keys(body?.records ?? {}), rows: rows.length,
+               sample: rows[Math.floor(rows.length / 2)] ?? null, spot: body?.records?.underlyingValue ?? null, timestamp: body?.records?.timestamp ?? null };
+    } catch (e) {
+      if (!(e instanceof DataError)) throw e;
+      return { expiry: exp, error: e.message };
+    }
+  }],
   ["GET", /^\/strategies$/, () => STRATEGIES],
   ["POST", /^\/strategy$/, (c, _m, _q, b) => {
     if (b.legs !== undefined && !(Array.isArray(b.legs) && b.legs.length <= 12 && b.legs.every((l: unknown) => typeof l === "string" && l.length <= 24))) {
