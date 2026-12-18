@@ -11,7 +11,7 @@ import { NSE } from "../data/nse";
 import { YahooData } from "../data/yahoo";
 import * as svc from "../engine/service";
 import { STRATEGIES } from "../engine/strategy";
-import { DataError, UserError, at, iso, jsonable, type J } from "../engine/util";
+import { DataError, UserError, addDays, at, iso, jsonable, type J } from "../engine/util";
 import { liveInstrumentLoader } from "./instruments.server";
 import { CloudStore, DhanSessions, demoLoader, type Db } from "./store.server";
 
@@ -238,10 +238,12 @@ export async function handleApi(request: Request): Promise<Response> {
       if (url.searchParams.get("probe") === "1") {
         try {
           const feed = new YahooData(new Instruments(async () => []));
-          const q = (await feed.quote(["NIFTY"]))["NIFTY"];
-          body.delayed_feed = q ? { ok: true, nifty: q.ltp, price_time: q.ts ? iso(q.ts) : null } : { ok: false };
-        } catch {
-          body.delayed_feed = { ok: false };
+          const day = iso(Date.now()).slice(0, 10);
+          const bars = await feed.candles("NIFTY", "D", addDays(day, -7), day);
+          const last = bars[bars.length - 1];
+          body.delayed_feed = last ? { ok: true, nifty: last.close, price_date: iso(last.t).slice(0, 10) } : { ok: false, error: "no bars" };
+        } catch (e) {
+          body.delayed_feed = { ok: false, error: e instanceof UserError ? e.message : "unexpected error" };
         }
       }
       return json(body);
