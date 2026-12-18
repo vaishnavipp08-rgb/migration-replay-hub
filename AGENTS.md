@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- The trading rules live in `src/lib/idt/engine` as plain TypeScript with no server, database or browser imports. Why: they are tested directly against the recorded session in `tests/fixtures/data` (`src/test/idt-engine.test.ts`), with expected values taken from the original Python project.
+- Screens read and write through the `/api/*` contract in `src/lib/idt/server/http.server.ts` (catch-all route `src/routes/api/$.ts`), called with `api()` from `src/lib/idt/api.ts` and React Query, not through server functions. Why: it keeps the original server's API so the screens can also point at a self-hosted server. The handler verifies the session and the single owner itself on every call.
+- Market data comes through the `MarketData` interface in `src/lib/idt/data`. With no `DHAN_CLIENT_ID` secret the app runs in demo mode: recorded files from the `idt_demo_files` table and a pinned market clock. Why: the app must work before broker credentials exist.
+- The ported screens are styled by `src/idt.css` (the original stylesheet and its CSS variables), not Tailwind or shadcn components. Why: the imported design is kept exactly.
+- Broker tokens stay in `idt_secrets`, which has no browser access; only `*.server.ts` code reads it. Why: the Dhan session must never reach the client.

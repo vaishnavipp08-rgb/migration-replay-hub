@@ -11,6 +11,11 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
+import idtCss from "../idt.css?url";
+import { Shell } from "../components/idt/Shell";
+import { SignIn } from "../components/idt/SignIn";
+import { applyTheme, storedTheme } from "../components/idt/screens/Settings";
+import { useSession } from "../hooks/use-session";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -81,11 +86,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "Indian Day Trader" },
+      { name: "description", content: "A private trading desk for NSE and BSE day traders: markets, option chain, strategy builder and a stop-first trade flow. Never places orders." },
+      { name: "theme-color", content: "#f6f7f9", media: "(prefers-color-scheme: light)" },
+      { name: "theme-color", content: "#0f1115", media: "(prefers-color-scheme: dark)" },
+      { property: "og:title", content: "Indian Day Trader" },
+      { property: "og:description", content: "A private trading desk for NSE and BSE day traders: markets, option chain, strategy builder and a stop-first trade flow. Never places orders." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:site", content: "@Lovable" },
@@ -95,7 +101,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "stylesheet", href: idtCss },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" },
+      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
   shellComponent: RootShell,
@@ -123,8 +132,26 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <AppGate />
+    </QueryClientProvider>
+  );
+}
+
+/** The whole app is private: the sign-in screen stands in for every page until someone is signed in. */
+function AppGate() {
+  const session = useSession();
+  const { queryClient } = Route.useRouteContext();
+  useEffect(() => applyTheme(storedTheme()), []);
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (!userId) queryClient.clear();
+  }, [userId, queryClient]);
+  if (session === undefined) return <div className="splash" aria-label="Loading" />;
+  if (session === null) return <SignIn />;
+  return (
+    <Shell>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
-    </QueryClientProvider>
+    </Shell>
   );
 }

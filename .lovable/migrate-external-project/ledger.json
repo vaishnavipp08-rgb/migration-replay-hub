@@ -1,0 +1,19 @@
+[
+  {"capability": "web app (React, 10 screens)", "source": "apps/web", "outcome": "migrate", "status": "in_progress", "next_action": "port to TanStack Start routes"},
+  {"capability": "trading engine (indicators, entry timer, options maths, strategies, plan, time machine, sizing, risk, ticket, alerts, scanner, charges)", "source": "src/idt (Python)", "outcome": "migrate (rewrite in TypeScript)", "status": "in_progress", "next_action": "port and test against bundled fixtures"},
+  {"capability": "HTTP API /api/*", "source": "src/idt/server/app.py (FastAPI)", "outcome": "migrate (same paths as a server route)", "status": "in_progress", "next_action": "implement and test"},
+  {"capability": "schema / workspace state (config, watchlist, setup, strategy, plan, orders, risk, alerts, journal)", "source": "JSON files in ./idt", "outcome": "migrate to Lovable Cloud tables", "status": "in_progress", "next_action": "verify writes"},
+  {"capability": "records", "source": "user's local ./idt folder (not in archive)", "outcome": "migrate", "status": "pending", "next_action": "ask user for config.json, watchlist.json and journal.jsonl if they have history to keep"},
+  {"capability": "auth identities", "source": "none (single pairing token, no user accounts)", "outcome": "replace with Lovable Cloud sign-in; first account owns the app", "status": "in_progress", "next_action": "verify sign-in in browser"},
+  {"capability": "authorization", "source": "bearer server token", "outcome": "owner-only access checked on every API call", "status": "in_progress", "next_action": "test"},
+  {"capability": "demo mode (recorded market data, clock pinned 2026-10-29 09:45 IST)", "source": "tests/fixtures/data", "outcome": "migrate; used until Dhan is connected", "status": "in_progress", "next_action": "upload fixtures, test"},
+  {"capability": "external provider: Dhan market data, funds, margin, TOTP session", "source": "src/idt/data/dhan*.py", "outcome": "preserve (same Dhan account)", "status": "in_progress", "next_action": "port; live check needs DHAN_CLIENT_ID and DHAN_PIN secrets"},
+  {"capability": "external provider: NSE public data (news, ban list, deals, insider, results)", "source": "src/idt/data/nse.py", "outcome": "preserve", "status": "in_progress", "next_action": "port; live check once not in demo mode"},
+  {"capability": "secrets", "source": ".env.example: DHAN_CLIENT_ID, DHAN_PIN, DHAN_ACCESS_TOKEN (optional)", "outcome": "store as project secrets", "status": "pending", "next_action": "request through the secure form when the user is ready to go live"},
+  {"capability": "alert event stream (/api/events)", "source": "SSE loop", "outcome": "migrate as short reconnecting stream", "status": "in_progress", "next_action": "test"},
+  {"capability": "Android and iPhone apps", "source": "apps/android (Kotlin), apps/ios (Swift)", "outcome": "not migrated: native code cannot run here; can be rebuilt as a phone app in this project", "status": "blocked", "next_action": "user decides whether to rebuild as a phone app"},
+  {"capability": "command-line tool, PNG chart export, Claude plugin skills, Docker/Cloudflare tunnel deploy", "source": "src/idt/cli.py, charts.py, skills/, deploy/", "outcome": "not applicable in a hosted web app", "status": "not_migrated", "next_action": "none unless the user wants them"},
+  {"capability": "uploaded file bytes, payments, email, schedules, webhooks", "source": "none found", "outcome": "absent", "status": "verified", "next_action": "none"},
+  {"capability": "cutover", "source": "self-hosted idt serve", "outcome": "user switches to the Lovable URL", "status": "pending", "next_action": "after live Dhan check"},
+  {"capability": "verification", "source": "tests/*.py", "outcome": "port key expectations to vitest", "status": "in_progress", "next_action": "run"}
+]
