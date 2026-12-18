@@ -34,6 +34,8 @@ export interface Quote {
 
 export interface MarketData {
   instruments: Instruments;
+  /** True when the provider may be asked for several series at once (no per-call spacing rule). */
+  parallel?: boolean;
   candles(symbol: string, interval: number | string, start: string, end: string): Promise<Bar[]>;
   quote(symbols: string[]): Promise<Record<string, Quote>>;
   expiries(underlying: string): Promise<string[]>;

@@ -18,8 +18,17 @@ export interface BoardEntry {
   error?: string;
 }
 
+export interface Source {
+  id: "dhan" | "yahoo" | "demo";
+  timing: "live" | "delayed" | "demo";
+  label: string;
+  note: string;
+}
+
 export interface Board {
   as_of: string;
+  prices_as_of?: string | null;
+  source?: Source;
   indices: Record<string, BoardEntry>;
 }
 
@@ -28,6 +37,7 @@ export interface Candle { t: number; o: number; h: number; l: number; c: number;
 export interface IndexView {
   symbol: string;
   as_of: string;
+  source?: Source;
   last: number;
   change_pct: number | null;
   day: { open: number; high: number; low: number };
@@ -234,11 +244,17 @@ export interface Status {
   realised_today: number;
   limits: Record<string, number | boolean>;
   demo?: boolean;
+  source?: Source;
+  halt?: boolean;
+  open_positions?: number;
   dhan?: DhanStatus | null;
 }
 
 export interface JournalEntry {
-  type: "confirm" | "close";
+  type: "confirm" | "close" | "note";
+  reason?: string;
+  gross?: number;
+  charges?: number;
   ts: string;
   symbol?: string;
   pnl?: number;
@@ -247,4 +263,107 @@ export interface JournalEntry {
   loss_at_stop?: number;
   note?: string;
   mode?: string;
+}
+
+export interface PaperPosition {
+  id: string;
+  opened: string;
+  symbol: string;
+  kind: string;
+  side: string | null;
+  units: number;
+  legs: { symbol: string; side: "BUY" | "SELL"; quantity: number; price: number }[];
+  stop: number | null;
+  target: number | null;
+  underlying_stop: number | null;
+  underlying_target: number | null;
+  stop_pnl: number | null;
+  target_pnl: number | null;
+  squareoff: string | null;
+  loss_at_stop: number;
+  unrealised: number | null;
+  marks: Record<string, number | null>;
+  underlying_price: number | null;
+}
+
+export interface PaperDesk {
+  as_of: string;
+  source: Source;
+  halt: boolean;
+  positions: PaperPosition[];
+  closed_now: JournalEntry[];
+  account: { capital: number; realised: number; unrealised: number | null; equity: number | null; realised_today: number;
+             trades_today: number; closed_trades: number; wins: number };
+  limits: { max_loss_per_trade: number; daily_loss_cap: number; max_trades_per_day: number; max_open_positions: number };
+  note: string;
+}
+
+export interface BacktestConfig {
+  symbol: string;
+  kind: "equity" | "future";
+  setup: string;
+  sides: string;
+  stop_rule: string;
+  target_rule: string;
+  bar_minutes: number;
+  from: string;
+  to: string;
+  capital: number;
+  max_loss_per_trade: number;
+  daily_loss_cap: number;
+  leverage_cap: number;
+  or_minutes: number;
+  entry_expiry: string;
+  squareoff: string;
+  lot_size: number;
+  costs: boolean;
+  slippage_pct: number;
+}
+
+export interface BacktestSummary {
+  net_pnl: number; net_pct: number; final_equity: number; gross_pnl: number; charges: number; trades: number; wins: number; losses: number;
+  win_rate: number | null; avg_win: number | null; avg_loss: number | null; profit_factor: number | null; expectancy: number | null;
+  avg_r: number | null; max_drawdown: number; max_drawdown_pct: number; best: number | null; worst: number | null;
+  targets: number; stops: number; squareoffs: number; sessions: number; no_trigger: number; other_side: number; skipped: number;
+  buy_hold_pct: number;
+}
+
+export interface BacktestPeriod { asked_from: string; asked_to: string; first_session: string; last_session: string; sessions: number }
+
+export interface BacktestTrade {
+  day: string; side: string; entry_time: string; entry: number; stop: number; target: number; exit_time: string; exit: number;
+  result: string; quantity: number; units: number; gross: number; charges: number; net: number; r: number; equity: number;
+}
+
+export interface BacktestResult {
+  id?: string;
+  name: string;
+  created_at?: string;
+  config: BacktestConfig;
+  period: BacktestPeriod;
+  summary: BacktestSummary;
+  trades: BacktestTrade[];
+  equity: { day: string; equity: number; drawdown: number }[];
+  skipped: { day: string; reason: string }[];
+  notes: string[];
+  source: Source;
+}
+
+export interface BacktestSaved {
+  id: string;
+  name: string;
+  created_at: string;
+  config: BacktestConfig;
+  summary: BacktestSummary & { period: BacktestPeriod; source: string };
+}
+
+export interface BacktestOptions {
+  source: Source;
+  setups: Record<string, { label: string; detail: string; stop_rules: string[] }>;
+  bar_sizes: number[];
+  history: Record<string, string>;
+  today: string;
+  instruments: string[];
+  defaults: { capital: number; max_loss_per_trade: number; daily_loss_cap: number; leverage_cap: number; or_minutes: number;
+              entry_expiry: string; squareoff: string; no_entries_before: string | null };
 }

@@ -69,6 +69,41 @@ describe("api", () => {
     expect((await call("POST", "/journal/close", { pnl: -500 })).body.pop().pnl).toBe(-500);
   });
 
+  it("opens a paper position on confirm, and the emergency stop blocks the next one", async () => {
+    const call = await client();
+    await call("POST", "/entry/NIFTY", {});
+    await call("POST", "/strategy", { name: "bull-call-spread", width: 4, write: true });
+    await call("POST", "/plan", { kind: "strategy", stop: "maxloss-pct:50", target: "1.5R" });
+    const orders = (await call("POST", "/size", {})).body;
+    expect((await call("POST", "/halt", { on: true })).body.halt).toBe(true);
+    expect((await call("GET", "/status")).body.halt).toBe(true);
+    const blocked = (await call("POST", "/risk")).body;
+    expect([blocked.verdict, blocked.reasons.some((r: string) => r.startsWith("emergency stop"))]).toEqual(["BLOCK", true]);
+    expect((await call("POST", "/ticket/confirm", { hash: orders.hash, typed: "yes" })).status).toBe(400);
+    await call("POST", "/halt", { on: false });
+    expect((await call("POST", "/risk")).body.verdict).toBe("PASS");
+    const done = (await call("POST", "/ticket/confirm", { hash: orders.hash, typed: "yes" })).body;
+    expect([done.confirmed, done.mode]).toEqual([orders.hash, "paper"]);
+    const desk = (await call("GET", "/positions")).body;
+    expect([desk.positions.length, desk.positions[0].id, desk.account.capital, desk.source.timing]).toEqual([1, orders.hash, 100000, "demo"]);
+    const again = await call("POST", "/ticket/confirm", { hash: orders.hash, typed: "yes" });
+    expect([again.status, again.body.error]).toEqual([400, "This order is already open as a paper position."]);
+    expect((await call("PATCH", "/config", { mode: "live" })).status).toBe(400);
+  });
+
+  it("runs, lists, reopens and deletes a backtest", async () => {
+    const call = await client();
+    const opts = (await call("GET", "/backtests/options")).body;
+    expect([opts.setups.orb.label, opts.defaults.capital, opts.defaults.daily_loss_cap]).toEqual(["Opening-range breakout", 100000, 3000]);
+    const run = (await call("POST", "/backtests", { symbol: "RELIANCE", setup: "orb", stop_rule: "or-mid", target_rule: "1.5R", from: "2026-08-06", to: "2026-10-28" })).body;
+    expect(run.summary.trades).toBe(run.trades.length);
+    expect((await call("GET", "/backtests")).body[0].id).toBe(run.id);
+    expect((await call("GET", `/backtests/${run.id}`)).body.summary.net_pnl).toBe(run.summary.net_pnl);
+    expect((await call("DELETE", `/backtests/${run.id}`)).body).toEqual([]);
+    const bad = await call("POST", "/backtests", { symbol: "RELIANCE", setup: "orb", stop_rule: "or-mid", target_rule: "1.5R", from: "2026-10-28", to: "2026-08-06" });
+    expect([bad.status, bad.body.error]).toEqual([400, "the start date is after the end date"]);
+  });
+
   it("returns user mistakes as 400 with a message", async () => {
     const call = await client();
     const r = await call("POST", "/risk");

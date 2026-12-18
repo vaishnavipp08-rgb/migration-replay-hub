@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useSession } from "@/hooks/use-session";
 import { signOut } from "../Shell";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getConnection, saveConnection } from "@/lib/idt/api";
-import { Badge, Card, ErrorBox, PageHead, Seg } from "../ui";
+import { api } from "@/lib/idt/api";
+import { Badge, Card, ErrorBox, PageHead, Seg, SourceBadge } from "../ui";
 import { DhanCardBody } from "../DhanSession";
 import type { Status } from "@/lib/idt/types";
 
@@ -22,8 +22,8 @@ export function storedTheme(): Theme {
 interface Config { config: Record<string, string | number | boolean>; editable: string[]; data_provider: string }
 
 const LABELS: Record<string, string> = {
-  capital: "Paper capital (₹)", max_loss_per_trade: "Max loss per trade (₹)", daily_loss_cap: "Daily loss cap (₹)",
-  max_trades_per_day: "Max trades per day", leverage_cap: "Leverage cap (×)", or_minutes: "Opening range (minutes)",
+  capital: "Paper capital (₹)", max_loss_per_trade: "Max loss per trade (₹)", daily_loss_cap: "Daily loss limit (₹)",
+  max_trades_per_day: "Max trades per day", max_open_positions: "Max open positions", leverage_cap: "Leverage cap (×)", or_minutes: "Opening range (minutes)",
   entry_expiry: "ORB expires at", entry_cutoff: "No new entries after", squareoff: "Square off by",
   min_premium: "Minimum option premium (₹)", stale_quote_seconds: "Stale price limit (s)",
   allow_short: "Allow shorting", allow_naked: "Allow naked short options", block_expiry_day_selling: "Block expiry-day selling",
@@ -33,10 +33,8 @@ const LABELS: Record<string, string> = {
 export function Settings() {
   const qc = useQueryClient();
   const session = useSession();
-  const [conn, setConn] = useState(getConnection());
   const [theme, setTheme] = useState<Theme>(storedTheme());
   const [draft, setDraft] = useState<Record<string, string | number | boolean>>({});
-  const health = useQuery({ queryKey: ["health", conn.url], queryFn: () => api<{ ok: boolean; version: string; demo: boolean; now: string }>("/health"), retry: false });
   const cfg = useQuery({ queryKey: ["config"], queryFn: () => api<Config>("/config"), retry: false });
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/status"), retry: false });
   useEffect(() => { if (cfg.data) setDraft(cfg.data.config); }, [cfg.data]);
@@ -44,43 +42,47 @@ export function Settings() {
     mutationFn: (changes: object) => api<Config>("/config", { method: "PATCH", json: changes }),
     onSuccess: () => qc.invalidateQueries(),
   });
-  const changed = cfg.data ? Object.fromEntries(Object.entries(draft).filter(([k, v]) => cfg.data!.config[k] !== v)) : {};
+  const changed = cfg.data ? Object.fromEntries(Object.entries(draft).filter(([k, v]) => k in LABELS && cfg.data!.config[k] !== v)) : {};
+  const src = status.data?.source;
 
   return (
     <>
       <PageHead title="Settings" />
+      <ErrorBox error={cfg.error ?? status.error} />
       <div className="grid grid-2">
-        <Card title="Server" right={health.data ? <Badge tone="up">connected · v{health.data.version}{health.data.demo ? " · demo" : ""}</Badge> : <Badge tone="down">not connected</Badge>}>
+        <Card title="Prices" right={<SourceBadge source={src} />}>
           <div className="stack">
-            <div className="field"><label>Server URL (leave blank to use this app's built-in server)</label><input className="input" value={conn.url} onChange={(e) => setConn({ ...conn, url: e.target.value })} placeholder="http://192.168.1.10:8742" /></div>
-            <div className="field"><label>Token for your own server — only needed with a server URL (not your Dhan token)</label><input className="input" type="password" value={conn.token} onChange={(e) => setConn({ ...conn, token: e.target.value })} /></div>
-            <button className="btn btn-primary" onClick={() => { saveConnection(conn); qc.invalidateQueries(); }}>Save & connect</button>
-            <ErrorBox error={cfg.error} />
+            {cfg.data && (
+              <Seg value={String(cfg.data.config["data_source"] ?? "auto")} onChange={(v) => save.mutate({ data_source: v })}
+                options={[{ value: "auto", label: "Real market prices" }, { value: "demo", label: "Practice session" }]} />
+            )}
+            <span className="small text-2">{src?.note}</span>
+            <span className="small muted">Real market prices use your Dhan account when it is connected (live), otherwise a free delayed feed. The practice session is a recorded day you can use at any hour: its prices are not today's.</span>
           </div>
         </Card>
+        <Card title="Paper trading" right={<Badge tone="warn">Paper trading only</Badge>}>
+          <div className="stack">
+            <span className="small text-2">Every trade in this app is simulated. It cannot send an order to a broker and no real money moves.</span>
+            <label className="row between" style={{ cursor: "pointer" }}>
+              <span>Emergency stop (block new paper trades)</span>
+              <input type="checkbox" checked={!!status.data?.halt} disabled={!status.data} onChange={(e) => save.mutate({ halt: e.target.checked })} style={{ width: 18, height: 18, accentColor: "var(--accent)" }} />
+            </label>
+          </div>
+        </Card>
+        {status.data?.dhan ? <Card title="Dhan session"><DhanCardBody status={status.data.dhan} /></Card> : (
+          <Card title="Live broker prices (optional)">
+            <span className="small text-2">Option chains, broker margins and live (not delayed) prices need a Dhan account with its data plan. To connect one, ask in the Lovable chat to "connect Dhan" — you will be asked for your Dhan client ID and PIN in a secure box.</span>
+          </Card>
+        )}
         <Card title="Account">
           <div className="stack">
             <span className="text-2">{session?.user.email ?? "Signed in"}</span>
             <div><button className="btn btn-sm" onClick={() => void signOut(() => qc.clear())}>Sign out</button></div>
           </div>
         </Card>
-        {status.data?.dhan && <Card title="Dhan session"><DhanCardBody status={status.data.dhan} /></Card>}
-        {status.data?.demo && (
-          <Card title="Demo data" right={<Badge tone="warn">demo</Badge>}>
-            <span className="small text-2">You are looking at a recorded market session (29 Oct 2026, clock held at 09:45 IST). Live prices need your Dhan account: ask in the Lovable chat to connect Dhan.</span>
-          </Card>
-        )}
         <Card title="Appearance">
           <Seg value={theme} onChange={(t) => { setTheme(t); applyTheme(t); }} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
         </Card>
-        {cfg.data && (
-          <Card title="Mode" className="">
-            <div className="stack">
-              <Seg value={String(draft["mode"])} onChange={(m) => setDraft({ ...draft, mode: m })} options={[{ value: "paper", label: "Paper" }, { value: "live", label: "Live" }]} />
-              <span className="small text-2">Live mode reads available funds from your broker for the margin check. Orders are never placed either way.</span>
-            </div>
-          </Card>
-        )}
         {cfg.data && (
           <Card title="Risk limits" right={<button className="btn btn-sm btn-primary" disabled={!Object.keys(changed).length || save.isPending} onClick={() => save.mutate(changed)}>Save {Object.keys(changed).length || ""}</button>}>
             <div className="stack">

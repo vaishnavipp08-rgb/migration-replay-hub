@@ -9,7 +9,7 @@ function today(entries: J[], day: string, kind: string): J[] {
 }
 
 export function check(cfg: J, plan: J, orders: J, journal: J[], now: number,
-                      opts: { ban_list: string[] | null; available: number | null }): J {
+                      opts: { ban_list: string[] | null; available: number | null; open_positions?: number }): J {
   const checks: J[] = [];
   const rule = (name: string, ok: unknown, detail: string) => checks.push({ rule: name, ok: !!ok, detail });
 
@@ -24,6 +24,11 @@ export function check(cfg: J, plan: J, orders: J, journal: J[], now: number,
   const used = Math.max(committed, -realised);
   const cap = cfg.daily_loss_cap;
 
+  rule("emergency stop", !cfg.halt, cfg.halt ? "the emergency stop is on: no new entries until you switch it off" : "off");
+  if (opts.open_positions !== undefined && cfg.max_open_positions) {
+    rule("max open positions", opts.open_positions < cfg.max_open_positions,
+      `${opts.open_positions} open, limit ${cfg.max_open_positions}`);
+  }
   const ph = phase(now, cfg.holidays);
   rule("market open", ph === "open", `phase: ${ph}`);
   if (cfg.no_entries_before) {

@@ -222,7 +222,7 @@ describe("app operations on the demo session", () => {
     const c = ctx();
     expect((await svc.updateConfig(c, { allow_naked: true })).config.allow_naked).toBe(true);
     await expect(svc.updateConfig(c, { data_provider: "x" })).rejects.toThrow(/not editable/);
-    await expect(svc.updateConfig(c, { mode: "yolo" })).rejects.toThrow(/paper or live/);
+    await expect(svc.updateConfig(c, { mode: "live" })).rejects.toThrow(/not editable/);
   });
 
   it("reads the research feeds", async () => {

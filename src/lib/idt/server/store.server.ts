@@ -51,6 +51,33 @@ export class CloudStore implements Store {
     this.journalCache = (data ?? []).map((r) => r.entry as J).reverse();
     return this.journalCache;
   }
+
+  async listRuns(): Promise<J[]> {
+    const { data, error } = await this.db.from("idt_backtests").select("id, name, created_at, config, summary")
+      .eq("user_id", this.userId).order("created_at", { ascending: false }).order("id").limit(200);
+    if (error) fail("read the saved backtests", error);
+    return data ?? [];
+  }
+
+  async saveRun(run: { name: string; config: J; summary: J; result: J }): Promise<string> {
+    const { data, error } = await this.db.from("idt_backtests")
+      .insert({ user_id: this.userId, name: run.name.slice(0, 160), config: run.config, summary: run.summary, result: run.result })
+      .select("id").single();
+    if (error) fail("save the backtest", error);
+    return data.id;
+  }
+
+  async loadRun(id: string): Promise<J | null> {
+    const { data, error } = await this.db.from("idt_backtests").select("id, name, created_at, result")
+      .eq("user_id", this.userId).eq("id", id).maybeSingle();
+    if (error) fail("open the saved backtest", error);
+    return data ? { ...(data.result as J), id: data.id, name: data.name, created_at: data.created_at } : null;
+  }
+
+  async deleteRun(id: string): Promise<void> {
+    const { error } = await this.db.from("idt_backtests").delete().eq("user_id", this.userId).eq("id", id);
+    if (error) fail("delete the saved backtest", error);
+  }
 }
 
 /** The Dhan access token. Kept in a table the browser cannot read; only this server code reaches it. */

@@ -1,13 +1,10 @@
-// API client. By default it talks to this app's own /api with the signed-in session.
-// A server URL + token saved in Settings points it at a self-hosted `idt serve` instead.
+// API client. The screens always talk to this app's own hosted /api with the signed-in session.
+// (An older build could be pointed at a server on the owner's computer; a saved address from that
+// build made every screen fail with "Failed to fetch", so it is cleared here and no longer used.)
 import { supabase } from "@/integrations/supabase/client";
 
-const KEY = "idt.connection";
-
-export interface Connection {
-  url: string;
-  token: string;
-}
+const OLD_KEY = "idt.connection";
+let cleared = false;
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -15,52 +12,41 @@ export class ApiError extends Error {
   }
 }
 
-export function getConnection(): Connection {
+function forgetOldServer(): void {
+  if (cleared) return;
+  cleared = true;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const c = JSON.parse(raw) as Partial<Connection>;
-      return { url: String(c.url ?? ""), token: String(c.token ?? "") };
-    }
-  } catch {
-    /* storage unavailable */
-  }
-  return { url: "", token: "" };
-}
-
-export function saveConnection(conn: Connection): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(conn));
+    localStorage.removeItem(OLD_KEY);
   } catch {
     /* storage unavailable */
   }
 }
 
-/** Empty url = this app's built-in server. */
-export function baseUrl(conn = getConnection()): string {
-  return conn.url.replace(/\/+$/, "");
-}
-
-async function bearer(conn: Connection): Promise<string> {
-  if (baseUrl(conn)) return conn.token;
+async function bearer(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   return data.session?.access_token ?? "";
 }
 
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const conn = getConnection();
-  const token = await bearer(conn);
+  forgetOldServer();
+  const token = await bearer();
   const { json, ...rest } = init;
-  const res = await fetch(`${baseUrl(conn)}/api${path}`, {
-    ...rest,
-    method: rest.method ?? (json !== undefined ? "POST" : "GET"),
-    headers: {
-      ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...rest.headers,
-    },
-    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      ...rest,
+      method: rest.method ?? (json !== undefined ? "POST" : "GET"),
+      headers: {
+        ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...rest.headers,
+      },
+      ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+    });
+  } catch {
+    // the browser could not reach the server at all (offline, or the connection dropped)
+    throw new ApiError("Could not reach the app's server. Check your internet connection, then try again.", 0);
+  }
   let body: unknown = null;
   try {
     body = await res.json();
@@ -69,15 +55,12 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   }
   if (!res.ok) {
     const b = body as { error?: string; detail?: string } | null;
-    const msg = b?.error ?? b?.detail ?? `HTTP ${res.status}`;
-    throw new ApiError(res.status === 401
-      ? (baseUrl(conn) ? "Your own server rejected the token saved in Settings." : "Your session has ended. Please sign in again.")
-      : msg, res.status);
+    const msg = b?.error ?? b?.detail ?? `The server answered with an error (${res.status}). Please try again.`;
+    throw new ApiError(res.status === 401 ? "Your session has ended. Please sign in again." : msg, res.status);
   }
   return body as T;
 }
 
 export async function eventsUrl(interval = 15): Promise<string> {
-  const conn = getConnection();
-  return `${baseUrl(conn)}/api/events?interval=${interval}&token=${encodeURIComponent(await bearer(conn))}`;
+  return `/api/events?interval=${interval}&token=${encodeURIComponent(await bearer())}`;
 }

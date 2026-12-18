@@ -4,6 +4,7 @@ import { api } from "@/lib/idt/api";
 import type { Orders, Plan, RiskVerdict, Ticket, TimeMachine } from "@/lib/idt/types";
 import { num, rupees, signedRupees, time } from "@/lib/idt/format";
 import { Badge, Card, ErrorBox, Icons, Loading, PageHead, Spinner, Stat } from "../ui";
+import { PaperDesk } from "./Paper";
 
 const STEPS = ["Setup", "Plan", "Odds", "Size", "Risk", "Ticket"] as const;
 
@@ -331,17 +332,17 @@ function TicketStep() {
       {confirm.data ? (
         <div className="banner pass">
           <div>
-            <div className="banner-title">Confirmed {confirm.data.confirmed}</div>
+            <div className="banner-title">Paper trade opened · {confirm.data.confirmed}</div>
             <div className="small text-2">{confirm.data.next}</div>
             <button className="btn btn-sm" style={{ marginTop: 10 }} onClick={() => alerts.mutate()} disabled={alerts.isSuccess}>{alerts.isSuccess ? "Alerts added ✓" : "Add stop / target / square-off alerts"}</button>
           </div>
         </div>
       ) : (
         <Card title="Confirm">
-          <p className="small text-2" style={{ marginTop: 0 }}>This records your decision. Nothing is sent to a broker — you place the order yourself.</p>
+          <p className="small text-2" style={{ marginTop: 0 }}>This opens a simulated (paper) position at the planned prices. Nothing is sent to a broker and no real money moves.</p>
           <div className="row">
             <input className="input" placeholder='Type "yes" to confirm' value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type yes to confirm" style={{ width: 220 }} />
-            <button className="btn btn-primary" disabled={typed.trim().toLowerCase() !== "yes" || confirm.isPending} onClick={() => confirm.mutate()}>Confirm order</button>
+            <button className="btn btn-primary" disabled={typed.trim().toLowerCase() !== "yes" || confirm.isPending} onClick={() => confirm.mutate()}>Open paper trade</button>
           </div>
           <ErrorBox error={confirm.error} />
         </Card>
@@ -361,7 +362,9 @@ export function Trade({ fromStrategy }: { fromStrategy: boolean }) {
 
   return (
     <>
-      <PageHead title="Trade" sub="Stop first, size from the loss, pass risk, then you decide" />
+      <PageHead title="Trade" sub="Paper trading: stop first, size from the loss, pass the risk check, then open a simulated trade" />
+      <PaperDesk />
+      <h2 style={{ fontSize: 17, margin: "0 0 12px" }}>Open a new paper trade</h2>
       <Stepper step={step} done={done} onPick={setStep} />
       <ErrorBox error={state.error} />
       {step === 0 && <SetupStep state={s} next={next} />}

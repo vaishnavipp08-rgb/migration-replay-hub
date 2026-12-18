@@ -53,6 +53,12 @@ export function Seg<T extends string | number>({ value, options, onChange }: { v
   );
 }
 
+/** Says where the prices come from and how fresh they are: live, delayed or demo. */
+export function SourceBadge({ source }: { source?: { timing: string; label: string; note: string } | undefined }) {
+  if (!source) return null;
+  return <span className={`badge ${source.timing === "live" ? "up" : source.timing === "delayed" ? "warn" : "accent"}`} title={source.note}>{source.label}</span>;
+}
+
 export function Loading({ h = 120 }: { h?: number }) {
   return <div className="skeleton" style={{ height: h }} aria-label="Loading" />;
 }
@@ -90,6 +96,7 @@ export const Icons = {
   trade: P(<><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></>),
   alerts: P(<><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z" /><path d="M10 20a2 2 0 0 0 4 0" /></>),
   journal: P(<><path d="M6 4h11a1 1 0 0 1 1 1v15H7a1 1 0 0 1-1-1z" /><path d="M9 8h6M9 12h6" /></>),
+  backtest: P(<><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>),
   research: P(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>),
   settings: P(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z" /></>),
   more: P(<><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></>),

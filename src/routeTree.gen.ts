@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AlertsRouteImport } from './routes/alerts'
+import { Route as BacktestRouteImport } from './routes/backtest'
 import { Route as JournalRouteImport } from './routes/journal'
 import { Route as MoreRouteImport } from './routes/more'
 import { Route as OptionsRouteImport } from './routes/options'
@@ -29,6 +30,11 @@ const IndexRoute = IndexRouteImport.update({
 const AlertsRoute = AlertsRouteImport.update({
   id: '/alerts',
   path: '/alerts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BacktestRoute = BacktestRouteImport.update({
+  id: '/backtest',
+  path: '/backtest',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JournalRoute = JournalRouteImport.update({
@@ -80,6 +86,7 @@ const MarketsSymbolRoute = MarketsSymbolRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
+  '/backtest': typeof BacktestRoute
   '/journal': typeof JournalRoute
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
+  '/backtest': typeof BacktestRoute
   '/journal': typeof JournalRoute
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
+  '/backtest': typeof BacktestRoute
   '/journal': typeof JournalRoute
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/alerts'
+    | '/backtest'
     | '/journal'
     | '/more'
     | '/options'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/alerts'
+    | '/backtest'
     | '/journal'
     | '/more'
     | '/options'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/alerts'
+    | '/backtest'
     | '/journal'
     | '/more'
     | '/options'
@@ -162,6 +174,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AlertsRoute: typeof AlertsRoute
+  BacktestRoute: typeof BacktestRoute
   JournalRoute: typeof JournalRoute
   MoreRoute: typeof MoreRoute
   OptionsRoute: typeof OptionsRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       path: '/alerts'
       fullPath: '/alerts'
       preLoaderRoute: typeof AlertsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/backtest': {
+      id: '/backtest'
+      path: '/backtest'
+      fullPath: '/backtest'
+      preLoaderRoute: typeof BacktestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/journal': {
@@ -258,6 +278,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AlertsRoute: AlertsRoute,
+  BacktestRoute: BacktestRoute,
   JournalRoute: JournalRoute,
   MoreRoute: MoreRoute,
   OptionsRoute: OptionsRoute,

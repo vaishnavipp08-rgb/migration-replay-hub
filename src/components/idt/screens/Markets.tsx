@@ -4,7 +4,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/idt/api";
 import type { Board, BoardEntry, IndexView, Orb } from "@/lib/idt/types";
 import { num, pct, time, tone } from "@/lib/idt/format";
-import { Badge, Card, ErrorBox, Loading, OrbBadge, PageHead, Seg, Stat, TrendBadge } from "../ui";
+import { Badge, Card, ErrorBox, Loading, OrbBadge, PageHead, Seg, SourceBadge, Stat, TrendBadge } from "../ui";
+import { dateShort } from "@/lib/idt/format";
 // The chart library only works in the browser, so it is loaded on demand.
 const CandleChart = lazy(() => import("../charts/CandleChart").then((m) => ({ default: m.CandleChart })));
 
@@ -58,8 +59,10 @@ export function Markets() {
   const q = useQuery({ queryKey: ["indices"], queryFn: () => api<Board>("/indices"), refetchInterval: 30_000 });
   return (
     <>
-      <PageHead title="Markets" sub={q.data ? `Indices as of ${time(q.data.as_of)} IST` : "NSE & BSE indices"} />
+      <PageHead title="Markets" sub={q.data ? `Prices as of ${dateShort(q.data.prices_as_of ?? q.data.as_of)}, ${time(q.data.prices_as_of ?? q.data.as_of)} IST` : "NSE & BSE indices"}
+        right={<><SourceBadge source={q.data?.source} /><button className="btn btn-sm" onClick={() => void q.refetch()} disabled={q.isFetching}>{q.isFetching ? "Refreshing…" : "Refresh"}</button></>} />
       <ErrorBox error={q.error} />
+      {q.data?.source && <p className="small text-2" style={{ margin: "-10px 0 16px" }}>{q.data.source.note}</p>}
       <div className="grid grid-auto">
         {q.isLoading && Array.from({ length: 6 }, (_, i) => <Loading key={i} h={190} />)}
         {q.data && Object.entries(q.data.indices).map(([sym, e]) => <IndexCard key={sym} sym={sym} e={e} />)}
@@ -92,7 +95,7 @@ export function IndexDetail({ symbol }: { symbol: string }) {
     <>
       <PageHead
         title={future ? `${symbol} FUT` : symbol}
-        sub={v ? <>Last <b className="num">{num(v.last)}</b> <span className={tone(v.change_pct)}>{pct(v.change_pct)}</span> · {time(v.as_of)} IST</> : NAMES[symbol]}
+        sub={v ? <>Last <b className="num">{num(v.last)}</b> <span className={tone(v.change_pct)}>{pct(v.change_pct)}</span> · {dateShort(v.as_of)}, {time(v.as_of)} IST <SourceBadge source={v.source} /></> : NAMES[symbol]}
         right={
           <>
             <Seg value={interval} onChange={setInterval} options={[1, 5, 15].map((m) => ({ value: m, label: `${m}m` }))} />

@@ -3,8 +3,11 @@
 import type { J } from "./util";
 
 export const DEFAULTS: J = {
-  mode: "paper", // paper | live (live only changes where funds come from)
-  data_provider: "dhan", // dhan | fixture
+  mode: "paper", // always paper: the app never places orders
+  data_provider: "dhan", // dhan | yahoo | fixture (set per request from data_source and what is connected)
+  data_source: "auto", // auto (broker when connected, else the free delayed feed) | demo (recorded practice session)
+  halt: false, // emergency stop: blocks every new paper entry
+  max_open_positions: 3,
   capital: 100000,
   max_loss_per_trade: 1000,
   daily_loss_cap: 3000,

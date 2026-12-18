@@ -14,6 +14,37 @@ export type Database = {
   }
   public: {
     Tables: {
+      idt_backtests: {
+        Row: {
+          config: NonNullable<Json>
+          created_at: string
+          id: string
+          name: string
+          result: NonNullable<Json>
+          summary: NonNullable<Json>
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          config: NonNullable<Json>
+          created_at?: string
+          id?: string
+          name: string
+          result: NonNullable<Json>
+          summary: NonNullable<Json>
+          user_id: string
+        }
+        Update: {
+          config?: NonNullable<Json>
+          created_at?: string
+          id?: string
+          name?: string
+          result?: NonNullable<Json>
+          summary?: NonNullable<Json>
+          user_id?: string
+        }
+        Relationships: []
+      }
       idt_demo_files: {
         Row: {
           content: string

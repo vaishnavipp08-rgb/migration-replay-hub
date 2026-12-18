@@ -8,6 +8,7 @@ import { DhanData } from "../data/dhan";
 import { FixtureData } from "../data/fixture";
 import { Instruments } from "../data/instruments";
 import { NSE } from "../data/nse";
+import { YahooData } from "../data/yahoo";
 import * as svc from "../engine/service";
 import { STRATEGIES } from "../engine/strategy";
 import { DataError, UserError, at, iso, jsonable, type J } from "../engine/util";
@@ -60,23 +61,29 @@ async function authenticate(request: Request, url: URL): Promise<{ db: Db; userI
 
 async function context(db: Db, userId: string): Promise<svc.Ctx> {
   const env = dhanEnv();
-  const demo = !env.clientId;
   const store = new CloudStore(db, userId);
   const sessions = new DhanSessions(userId);
-  const cfg = await svc.loadConfig(store, demo);
-  if (demo) {
+  const cfg = await svc.loadConfig(store, false);
+  // Prices: the recorded practice session when the owner picked it, else Dhan when it is set up, else the free delayed feed.
+  const source = svc.SOURCES[cfg.data_source === "demo" ? "demo" : env.clientId ? "dhan" : "yahoo"];
+  cfg.data_provider = source.id === "demo" ? "fixture" : source.id;
+  if (source.id === "demo") {
     const load = demoLoader(db);
     return { cfg, now: DEMO_NOW, data: new FixtureData(load, cfg.index_ids ?? {}), nse: new NSE(cfg.nse_user_agent, (f) => load(`nse/${f}`)),
-             store, demo, dhanEnv: env, dhanSessions: sessions };
+             store, demo: true, source, dhanEnv: env, dhanSessions: sessions };
   }
   const now = Date.now();
+  if (source.id === "yahoo") {
+    const data = new YahooData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}));
+    return { cfg, now, data, nse: new NSE(cfg.nse_user_agent), store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
+  }
   const credentials = async (): Promise<[string, string]> => {
     const creds = currentCredentials(env, await sessions.load(), Date.now());
     if (!creds) throw new DataError("Dhan is not connected. Enter today's TOTP in Settings.");
     return creds;
   };
   const data = new DhanData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}), credentials);
-  return { cfg, now, data, nse: new NSE(cfg.nse_user_agent), store, demo, dhanEnv: env, dhanSessions: sessions };
+  return { cfg, now, data, nse: new NSE(cfg.nse_user_agent), store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
 }
 
 // --- input helpers ---------------------------------------------------------------------
@@ -148,6 +155,40 @@ const ROUTES: [method: string, pattern: RegExp, handler: Handler][] = [
     if (String(b.typed ?? "").trim().toLowerCase() !== "yes") throw new UserError('type "yes" to confirm this order');
     return svc.ticketConfirm(c, String(b.hash ?? ""));
   }],
+  ["GET", /^\/positions$/, (c) => svc.positions(c)],
+  ["POST", /^\/positions\/close$/, (c, _m, _q, b) => svc.positionClose(c, text(b.id, "id", "", 64) ?? "")],
+  ["POST", /^\/halt$/, (c, _m, _q, b) => {
+    if (typeof b.on !== "boolean") throw new UserError("say whether the emergency stop is on or off");
+    return svc.setHalt(c, b.on);
+  }],
+  ["GET", /^\/backtests$/, (c) => c.store.listRuns()],
+  ["GET", /^\/backtests\/options$/, (c) => svc.backtestOptions(c)],
+  ["GET", /^\/backtests\/presets$/, (c) => svc.backtestPresets(c.store)],
+  ["POST", /^\/backtests\/presets$/, (c, _m, _q, b) => {
+    if (!b.config || typeof b.config !== "object" || Array.isArray(b.config)) throw new UserError("nothing to save");
+    return svc.backtestPresetSave(c.store, text(b.name, "name", "", 60) ?? "", b.config);
+  }],
+  ["DELETE", /^\/backtests\/presets$/, (c, _m, q) => svc.backtestPresetDelete(c.store, q.get("name") ?? "")],
+  ["POST", /^\/backtests$/, (c, _m, _q, b) => svc.backtestRun(c, {
+    symbol: symbol(text(b.symbol, "symbol", null) ?? ""), ...(b.kind ? { kind: text(b.kind, "kind", null)! } : {}),
+    setup: text(b.setup, "setup", "orb")!, sides: text(b.sides, "sides", "both")!,
+    stop_rule: text(b.stop_rule, "stop_rule", "or-mid")!, target_rule: text(b.target_rule, "target_rule", "1.5R")!,
+    bar_minutes: int(b.bar_minutes, "bar_minutes", 5, 1, 60), from: text(b.from, "from", "")!, to: text(b.to, "to", "")!,
+    capital: number(b.capital, "capital", null), max_loss_per_trade: number(b.max_loss_per_trade, "max_loss_per_trade", null),
+    daily_loss_cap: number(b.daily_loss_cap, "daily_loss_cap", null), or_minutes: number(b.or_minutes, "or_minutes", null),
+    entry_expiry: text(b.entry_expiry, "entry_expiry", null), squareoff: text(b.squareoff, "squareoff", null),
+    lot_size: number(b.lot_size, "lot_size", null), costs: flag(b.costs, true), slippage_pct: number(b.slippage_pct, "slippage_pct", 0),
+    name: text(b.name, "name", null, 160), save: flag(b.save, true),
+  })],
+  ["GET", /^\/backtests\/([0-9a-f-]{36}|run-\d+)$/, async (c, m) => {
+    const run = await c.store.loadRun(m[1]!);
+    if (!run) throw new HttpError(404, "that saved backtest no longer exists");
+    return run;
+  }],
+  ["DELETE", /^\/backtests\/([0-9a-f-]{36}|run-\d+)$/, async (c, m) => {
+    await c.store.deleteRun(m[1]!);
+    return c.store.listRuns();
+  }],
   ["GET", /^\/journal$/, (c, _m, q) => svc.journal(c, int(q.get("tail"), "tail", 50, 0, 1000))],
   ["POST", /^\/journal\/close$/, (c, _m, _q, b) => {
     const pnl = number(b.pnl, "pnl", null);
@@ -192,8 +233,18 @@ export async function handleApi(request: Request): Promise<Response> {
   const path = url.pathname.replace(/^\/api/, "").replace(/\/+$/, "") || "/";
   try {
     if (path === "/health" && request.method === "GET") {
-      const demo = !dhanEnv().clientId;
-      return json({ ok: true, version: VERSION, demo, now: iso(demo ? DEMO_NOW : Date.now()) });
+      // Open to anyone: it only says the server is up and, with ?probe=1, whether the public price feed answers.
+      const body: J = { ok: true, version: VERSION, now: iso(Date.now()), broker_connected: !!dhanEnv().clientId, paper_only: true };
+      if (url.searchParams.get("probe") === "1") {
+        try {
+          const feed = new YahooData(new Instruments(async () => []));
+          const q = (await feed.quote(["NIFTY"]))["NIFTY"];
+          body.delayed_feed = q ? { ok: true, nifty: q.ltp, price_time: q.ts ? iso(q.ts) : null } : { ok: false };
+        } catch {
+          body.delayed_feed = { ok: false };
+        }
+      }
+      return json(body);
     }
     const { db, userId } = await authenticate(request, url);
     return await dispatch(await context(db, userId), request, url, path);

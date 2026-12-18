@@ -5,6 +5,7 @@ import type { MarketData } from "../data/base";
 import * as dhanAuth from "../data/dhanAuth";
 import type { NSE } from "../data/nse";
 import * as alertsMod from "./alerts";
+import * as bt from "./backtest";
 import * as chg from "./charges";
 import { DEFAULTS, DEFAULT_WATCHLIST, mergeConfig } from "./config";
 import * as entryMod from "./entry";
@@ -12,6 +13,7 @@ import * as fno from "./fno";
 import * as ind from "./indicators";
 import type { Bar } from "./indicators";
 import { INDICES, indexInfo, phase } from "./market";
+import * as paper from "./paper";
 import * as planMod from "./plan";
 import * as riskMod from "./risk";
 import * as scanner from "./scanner";
@@ -28,7 +30,30 @@ export interface Store {
   stateNames(): Promise<string[]>;
   appendJournal(entry: J): Promise<void>;
   readJournal(): Promise<J[]>;
+  /** Saved backtests: newest first, without the full result. */
+  listRuns(): Promise<J[]>;
+  saveRun(run: { name: string; config: J; summary: J; result: J }): Promise<string>;
+  loadRun(id: string): Promise<J | null>;
+  deleteRun(id: string): Promise<void>;
 }
+
+/** Where prices come from, and how fresh they are. Shown on every screen that shows a price. */
+export interface SourceInfo {
+  id: "dhan" | "yahoo" | "demo";
+  timing: "live" | "delayed" | "demo";
+  label: string;
+  note: string;
+}
+
+export const SOURCES: Record<SourceInfo["id"], SourceInfo> = {
+  dhan: { id: "dhan", timing: "live", label: "Live · Dhan", note: "Live prices from your Dhan account." },
+  yahoo: { id: "yahoo", timing: "delayed", label: "Delayed · Yahoo Finance",
+           note: "Real exchange prices from Yahoo Finance's free public feed. They can lag the exchange by up to 15 minutes, " +
+             "intraday history reaches back about 60 days, a bar the feed leaves out is carried forward from the previous price, " +
+             "and there are no option chains or broker margins." },
+  demo: { id: "demo", timing: "demo", label: "Demo · recorded session",
+          note: "A recorded practice session with the market clock held at 09:45 IST. These are not today's prices." },
+};
 
 export interface Ctx {
   cfg: J;
@@ -37,6 +62,7 @@ export interface Ctx {
   nse: NSE;
   store: Store;
   demo: boolean;
+  source?: SourceInfo;
   dhanEnv: dhanAuth.DhanEnv;
   dhanSessions: dhanAuth.SessionStore;
 }
@@ -44,19 +70,23 @@ export interface Ctx {
 export const MAIN_INDICES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "INDIAVIX"];
 
 // Settings the app may change.
-export const EDITABLE_CONFIG = ["mode", "capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "leverage_cap",
-  "or_minutes", "entry_expiry", "entry_cutoff", "squareoff", "allow_short", "allow_naked", "block_expiry_day_selling",
-  "min_premium", "stale_quote_seconds", "require_ban_check"].sort();
-const NUMERIC = ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "leverage_cap", "or_minutes",
+export const EDITABLE_CONFIG = ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "max_open_positions",
+  "leverage_cap", "or_minutes", "entry_expiry", "entry_cutoff", "squareoff", "allow_short", "allow_naked",
+  "block_expiry_day_selling", "min_premium", "stale_quote_seconds", "require_ban_check", "data_source", "halt"].sort();
+const NUMERIC = ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "max_open_positions", "leverage_cap", "or_minutes",
   "min_premium", "stale_quote_seconds"];
 const TIMES = ["entry_expiry", "entry_cutoff", "squareoff"];
-const FLAGS = ["allow_short", "allow_naked", "block_expiry_day_selling", "require_ban_check"];
+const FLAGS = ["allow_short", "allow_naked", "block_expiry_day_selling", "require_ban_check", "halt"];
+const POSITIVE = ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "max_open_positions", "leverage_cap", "or_minutes"];
 
 export async function loadConfig(store: Store, demo: boolean): Promise<J> {
   const cfg = mergeConfig(DEFAULTS, (await store.loadState("config")) ?? {});
   cfg.data_provider = demo ? "fixture" : "dhan";
+  cfg.mode = "paper"; // paper trading only: nothing saved can switch this
   return cfg;
 }
+
+export const sourceOf = (ctx: Ctx): SourceInfo => ctx.source ?? SOURCES[ctx.demo ? "demo" : "dhan"];
 
 const isUserError = (e: unknown) => e instanceof UserError;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -87,14 +117,8 @@ async function planOrDie(store: Store): Promise<J> {
 }
 
 async function available(ctx: Ctx): Promise<number | null> {
-  if (ctx.cfg.mode !== "live") return Number(ctx.cfg.capital);
-  try {
-    const v = Number((await ctx.data.funds()).available);
-    return Number.isFinite(v) ? v : null;
-  } catch (e) {
-    if (isUserError(e)) return null;
-    throw e;
-  }
+  // Paper trading only: the simulated capital is the buying power. Broker funds are never used.
+  return Number(ctx.cfg.capital);
 }
 
 // --- workspace -------------------------------------------------------------------------
@@ -109,8 +133,11 @@ export async function status(ctx: Ctx): Promise<J> {
   const today = dateOf(now);
   const onDay = (e: J, type: string) => e.type === type && String(e.ts).slice(0, 10) === today;
   const limits: J = {};
-  for (const k of ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "allow_short", "allow_naked"]) limits[k] = cfg[k];
+  for (const k of ["capital", "max_loss_per_trade", "daily_loss_cap", "max_trades_per_day", "max_open_positions", "allow_short",
+                   "allow_naked"]) limits[k] = cfg[k];
+  const open: J[] = (await ctx.store.loadState("positions")) ?? [];
   return {
+    source: sourceOf(ctx), halt: !!cfg.halt, open_positions: open.length,
     now: iso(now), phase: phase(now, cfg.holidays), mode: cfg.mode, data_provider: cfg.data_provider,
     trades_today: journal.filter((e) => onDay(e, "confirm")).length,
     realised_today: journal.filter((e) => onDay(e, "close")).reduce((t, e) => t + Number(e.pnl ?? 0), 0),
@@ -130,7 +157,8 @@ export async function updateConfig(ctx: Ctx, changes: J): Promise<J> {
   const bad = Object.keys(changes).filter((k) => !EDITABLE_CONFIG.includes(k)).sort();
   if (bad.length) throw new UserError(`not editable from the app: ${bad.join(", ")}`);
   for (const [k, v] of Object.entries(changes)) {
-    if (k === "mode" && v !== "paper" && v !== "live") throw new UserError("mode must be paper or live");
+    if (k === "data_source" && v !== "auto" && v !== "demo") throw new UserError("data source must be auto or demo");
+    if (POSITIVE.includes(k) && !(typeof v === "number" && v > 0)) throw new UserError(`${k} must be more than zero`);
     if (NUMERIC.includes(k) && !(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw new UserError(`${k} must be a number`);
     if (TIMES.includes(k) && !(typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) throw new UserError(`${k} must be a time like 15:15`);
     if (FLAGS.includes(k) && typeof v !== "boolean") throw new UserError(`${k} must be on or off`);
@@ -194,6 +222,7 @@ export async function indexView(ctx: Ctx, symbol0: string, interval = 5, days = 
   if (out.vwap === null && indexInfo(symbol) && !future) {
     out.vwap_note = "spot indices have no volume; switch to the near-month future for VWAP";
   }
+  out.source = sourceOf(ctx);
   if (candles) {
     const sessions = ind.sessions(df);
     const from = sessions[sessions.length - Math.min(Math.max(days, 1), sessions.length)] as string;
@@ -205,17 +234,24 @@ export async function indexView(ctx: Ctx, symbol0: string, interval = 5, days = 
 }
 
 export async function indexBoard(ctx: Ctx): Promise<J> {
-  const board: J = {};
-  for (const sym of MAIN_INDICES) {
+  const one = async (sym: string): Promise<J> => {
     try {
       const v = await indexView(ctx, sym, 5, 1);
-      board[sym] = { last: v.last, change_pct: v.change_pct, orb: v.orb, ema: v.ema, cpr_read: v.cpr_read, day: v.day };
+      return { last: v.last, change_pct: v.change_pct, orb: v.orb, ema: v.ema, cpr_read: v.cpr_read, day: v.day, as_of: v.as_of };
     } catch (e) {
       if (!isUserError(e)) throw e;
-      board[sym] = { error: message(e) };
+      return { error: message(e) };
     }
+  };
+  const board: J = {};
+  if (ctx.data.parallel) {
+    const rows = await Promise.all(MAIN_INDICES.map(one));
+    MAIN_INDICES.forEach((sym, i) => { board[sym] = rows[i]; });
+  } else {
+    for (const sym of MAIN_INDICES) board[sym] = await one(sym);
   }
-  return { as_of: iso(ctx.now), indices: board };
+  const stamps = Object.values(board).map((b: J) => b.as_of).filter(Boolean).sort();
+  return { as_of: iso(ctx.now), prices_as_of: stamps[stamps.length - 1] ?? null, source: sourceOf(ctx), indices: board };
 }
 
 export async function expiries(ctx: Ctx, underlying: string): Promise<J> {
@@ -545,7 +581,9 @@ export async function risk(ctx: Ctx): Promise<J> {
       if (!isUserError(e)) throw e;
     }
   }
-  const verdict = riskMod.check(cfg, p, orders, await store.readJournal(), now, { ban_list: ban, available: await available(ctx) });
+  const open: J[] = (await store.loadState("positions")) ?? [];
+  const verdict = riskMod.check(cfg, p, orders, await store.readJournal(), now,
+    { ban_list: ban, available: await available(ctx), open_positions: open.length });
   await store.saveState("risk", verdict);
   return verdict;
 }
@@ -562,11 +600,17 @@ export async function ticketConfirm(ctx: Ctx, orderHash: string): Promise<J> {
   const orders = await ctx.store.loadState("orders");
   const p = await ctx.store.loadState("plan");
   if (orderHash !== orders.hash) throw new TicketError(`Hash mismatch: confirm needs ${orders.hash}`);
-  await ctx.store.appendJournal({ type: "confirm", ts: iso(ctx.now), hash: orders.hash, mode: ctx.cfg.mode, symbol: p.symbol,
+  if (ctx.cfg.halt) throw new TicketError("The emergency stop is on: no new paper entries until you switch it off.");
+  const open: J[] = (await ctx.store.loadState("positions")) ?? [];
+  if (open.some((x) => x.id === orders.hash)) throw new TicketError("This order is already open as a paper position.");
+  if (ctx.cfg.max_open_positions && open.length >= ctx.cfg.max_open_positions) {
+    throw new TicketError(`${open.length} paper positions are open, the limit is ${ctx.cfg.max_open_positions}. Close one first.`);
+  }
+  await ctx.store.appendJournal({ type: "confirm", ts: iso(ctx.now), hash: orders.hash, mode: "paper", symbol: p.symbol,
     kind: p.kind, legs: orders.legs, loss_at_stop: orders.loss_at_stop });
-  return { confirmed: orders.hash, mode: ctx.cfg.mode,
-           next: ctx.cfg.mode === "paper" ? "Paper mode: recorded as a paper fill at the planned prices."
-             : "Place the ticket in your broker now. Nothing has been sent.",
+  await ctx.store.saveState("positions", [...open, paper.open(p, orders, ctx.now)]);
+  return { confirmed: orders.hash, mode: "paper",
+           next: "Paper trade opened at the planned prices. Nothing was sent to a broker. Follow it under Paper positions.",
            ticket: t };
 }
 
@@ -577,7 +621,210 @@ export async function journal(ctx: Ctx, tail = 50): Promise<J[]> {
 
 export async function journalClose(ctx: Ctx, pnl: number, symbol: string | null, note: string | null): Promise<J[]> {
   await ctx.store.appendJournal({ type: "close", ts: iso(ctx.now), pnl, symbol, note });
+  if (symbol) { // a result typed in by hand replaces the simulated position on that symbol
+    const open: J[] = (await ctx.store.loadState("positions")) ?? [];
+    const left = open.filter((x) => x.symbol !== symbol);
+    if (left.length !== open.length) await ctx.store.saveState("positions", left);
+  }
   return journal(ctx);
+}
+
+// --- paper positions -------------------------------------------------------------------
+
+async function pricesFor(ctx: Ctx, positions: J[]): Promise<Record<string, number>> {
+  const prices: Record<string, number> = {};
+  const syms = paper.symbolsNeeded(positions);
+  if (!syms.length) return prices;
+  try {
+    for (const [s, q] of Object.entries(await ctx.data.quote(syms))) prices[s] = q.ltp;
+  } catch (e) {
+    if (!isUserError(e)) throw e;
+  }
+  // A future with no price of its own on this data source is followed through its underlying's move.
+  for (const pos of positions) {
+    const leg = (pos.legs as J[])[0] as J;
+    const u = prices[pos.symbol];
+    if (pos.kind === "future" && prices[leg.symbol] === undefined && u !== undefined && pos.underlying_entry != null) {
+      prices[leg.symbol] = rnd(leg.price + (u - pos.underlying_entry));
+    }
+  }
+  return prices;
+}
+
+/** Marks every open paper position, closes the ones at their stop, target or square-off, and totals the account. */
+export async function positions(ctx: Ctx): Promise<J> {
+  const { cfg, now, store } = ctx;
+  const open: J[] = (await store.loadState("positions")) ?? [];
+  const prices = await pricesFor(ctx, open);
+  const kept: J[] = [];
+  const closed: J[] = [];
+  for (const pos of open) {
+    const ex = paper.exitNow(pos, prices, now);
+    if (ex) {
+      const entry = paper.close(pos, ex.fills, ex.reason, now, cfg);
+      await store.appendJournal(entry);
+      closed.push(entry);
+    } else kept.push(pos);
+  }
+  if (closed.length) await store.saveState("positions", kept);
+  const journalRows = await store.readJournal();
+  const today = dateOf(now);
+  const closes = journalRows.filter((e) => e.type === "close");
+  const realised = closes.reduce((t, e) => t + Number(e.pnl ?? 0), 0);
+  const view = kept.map((pos) => ({ ...pos, unrealised: paper.unrealised(pos, prices),
+    marks: Object.fromEntries((pos.legs as J[]).map((l) => [l.symbol, prices[l.symbol] ?? null])),
+    underlying_price: prices[pos.symbol] ?? null }));
+  const known = view.every((v) => v.unrealised !== null);
+  const unrealised = known ? view.reduce((t, v) => t + (v.unrealised as number), 0) : null;
+  return {
+    as_of: iso(now), source: sourceOf(ctx), halt: !!cfg.halt, positions: view, closed_now: closed,
+    account: {
+      capital: Number(cfg.capital), realised: rnd(realised), unrealised: unrealised === null ? null : rnd(unrealised),
+      equity: unrealised === null ? null : rnd(Number(cfg.capital) + realised + unrealised),
+      realised_today: rnd(closes.filter((e) => String(e.ts).slice(0, 10) === today).reduce((t, e) => t + Number(e.pnl ?? 0), 0)),
+      trades_today: journalRows.filter((e) => e.type === "confirm" && String(e.ts).slice(0, 10) === today).length,
+      closed_trades: closes.length, wins: closes.filter((e) => Number(e.pnl ?? 0) > 0).length,
+    },
+    limits: { max_loss_per_trade: cfg.max_loss_per_trade, daily_loss_cap: cfg.daily_loss_cap, max_trades_per_day: cfg.max_trades_per_day,
+              max_open_positions: cfg.max_open_positions },
+    note: "Paper positions are simulated. Stops, targets and the square-off are applied when this screen checks prices, " +
+      "at the planned level for shares and futures and at the latest price for options.",
+  };
+}
+
+export async function positionClose(ctx: Ctx, id: string): Promise<J> {
+  const open: J[] = (await ctx.store.loadState("positions")) ?? [];
+  const pos = open.find((x) => x.id === id);
+  if (!pos) throw new UserError("that paper position is not open any more");
+  const prices = await pricesFor(ctx, [pos]);
+  const fills: Record<string, number> = {};
+  for (const l of pos.legs as J[]) {
+    const px = prices[l.symbol];
+    if (px === undefined) {
+      throw new DataError(`There is no current price for ${l.symbol} from this data source, so it cannot be closed at the market. ` +
+        "Record the result by hand in the Journal instead.");
+    }
+    fills[l.symbol] = px;
+  }
+  await ctx.store.appendJournal(paper.close(pos, fills, "closed by hand", ctx.now, ctx.cfg));
+  await ctx.store.saveState("positions", open.filter((x) => x.id !== id));
+  return positions(ctx);
+}
+
+/** The emergency stop. While it is on, the risk check blocks and no ticket can be confirmed. */
+export async function setHalt(ctx: Ctx, on: boolean): Promise<J> {
+  const current = (await ctx.store.loadState("config")) ?? {};
+  await ctx.store.saveState("config", { ...current, halt: on });
+  ctx.cfg.halt = on;
+  await ctx.store.appendJournal({ type: "note", ts: iso(ctx.now), note: on ? "Emergency stop switched ON" : "Emergency stop switched off" });
+  return { halt: on };
+}
+
+// --- backtest --------------------------------------------------------------------------
+
+const HISTORY_REACH: Record<string, Record<number, string>> = {
+  yahoo: { 1: "about 7 days", 5: "about 60 days", 15: "about 60 days" },
+  dhan: { 1: "about 5 years", 5: "about 5 years", 15: "about 5 years" },
+  demo: { 5: "the recorded sessions only" },
+};
+
+export async function backtestOptions(ctx: Ctx): Promise<J> {
+  const { cfg } = ctx;
+  const src = sourceOf(ctx);
+  return {
+    source: src, setups: bt.SETUPS, bar_sizes: Object.keys(HISTORY_REACH[src.id] ?? {}).map(Number), history: HISTORY_REACH[src.id],
+    today: dateOf(ctx.now), instruments: [...MAIN_INDICES.filter((s) => s !== "INDIAVIX"), ...(await watchlist(ctx.store))],
+    defaults: { capital: cfg.capital, max_loss_per_trade: cfg.max_loss_per_trade, daily_loss_cap: cfg.daily_loss_cap,
+                leverage_cap: cfg.leverage_cap, or_minutes: cfg.or_minutes, entry_expiry: cfg.entry_expiry, squareoff: cfg.squareoff,
+                no_entries_before: cfg.no_entries_before },
+  };
+}
+
+export interface BacktestInput {
+  symbol: string;
+  kind?: string;
+  setup: string;
+  sides?: string;
+  stop_rule: string;
+  target_rule: string;
+  bar_minutes?: number;
+  from: string;
+  to: string;
+  capital?: number | null;
+  max_loss_per_trade?: number | null;
+  daily_loss_cap?: number | null;
+  or_minutes?: number | null;
+  entry_expiry?: string | null;
+  squareoff?: string | null;
+  lot_size?: number | null;
+  costs?: boolean;
+  slippage_pct?: number | null;
+  name?: string | null;
+  save?: boolean;
+}
+
+export async function backtestRun(ctx: Ctx, input: BacktestInput): Promise<J> {
+  const { cfg, now, data, store } = ctx;
+  const symbol = input.symbol.toUpperCase();
+  const info = indexInfo(symbol);
+  const kind = (input.kind ?? (info ? "future" : "equity")) as "equity" | "future";
+  if (info && kind === "equity") throw new UserError(`${symbol} is an index: it can only be tested as a future`);
+  // A session still running is left out: its trade could not be judged to the square-off yet.
+  const today = now >= at(dateOf(now), "15:30") ? dateOf(now) : addDays(dateOf(now), -1);
+  const args: bt.BacktestArgs = {
+    symbol, kind, setup: input.setup, sides: (input.sides ?? "both") as bt.BacktestArgs["sides"], stop_rule: input.stop_rule,
+    target_rule: input.target_rule, bar_minutes: input.bar_minutes ?? 5, from: input.from, to: input.to > today ? today : input.to,
+    capital: input.capital ?? cfg.capital, max_loss_per_trade: input.max_loss_per_trade ?? cfg.max_loss_per_trade,
+    daily_loss_cap: input.daily_loss_cap ?? cfg.daily_loss_cap, leverage_cap: cfg.leverage_cap,
+    or_minutes: input.or_minutes ?? cfg.or_minutes, entry_expiry: input.entry_expiry ?? cfg.entry_expiry,
+    no_entries_before: cfg.no_entries_before ?? null, squareoff: input.squareoff ?? cfg.squareoff, lot_size: 1,
+    costs: input.costs ?? true, slippage_pct: input.slippage_pct ?? 0, exchange: info && info.exchange === "BSE" ? "BSE" : "NSE", tick: planMod.TICK,
+  };
+  if (kind === "future") {
+    if (input.lot_size) args.lot_size = input.lot_size;
+    else {
+      let lot = 1;
+      try {
+        lot = await data.instruments.lotSize(symbol);
+      } catch {
+        lot = 1; // the instrument list is unavailable: ask for the lot size instead of guessing
+      }
+      if (lot <= 1) throw new UserError(`The lot size for ${symbol} could not be looked up. Type it in the Lot size box and run again.`);
+      args.lot_size = lot;
+    }
+  }
+  bt.validate(args);
+  const span = args.bar_minutes * MIN;
+  const bars = (await data.candles(symbol, args.bar_minutes, addDays(args.from, -7), args.to)).filter((b) => b.t + span <= now);
+  if (!bars.length) throw new DataError(`No ${args.bar_minutes}-minute history for ${symbol} from ${sourceOf(ctx).label}.`);
+  const result = bt.run(args, bars, cfg);
+  result.source = sourceOf(ctx);
+  result.name = input.name || `${symbol} · ${bt.SETUPS[args.setup]!.label} · ${result.period.first_session} to ${result.period.last_session}`;
+  if (input.save ?? true) {
+    result.id = await store.saveRun({ name: result.name, config: args,
+      summary: { ...result.summary, period: result.period, source: result.source.label }, result });
+  }
+  return result;
+}
+
+export async function backtestPresets(store: Store): Promise<J[]> {
+  return (await store.loadState("backtest_presets")) ?? [];
+}
+
+export async function backtestPresetSave(store: Store, name: string, config: J): Promise<J[]> {
+  const label = name.trim();
+  if (!label) throw new UserError("give the saved setup a name");
+  const items = (await backtestPresets(store)).filter((p) => p.name !== label);
+  if (items.length >= 30) throw new UserError("30 saved setups is the limit: delete one first");
+  items.push({ name: label, config });
+  await store.saveState("backtest_presets", items);
+  return items;
+}
+
+export async function backtestPresetDelete(store: Store, name: string): Promise<J[]> {
+  const items = (await backtestPresets(store)).filter((p) => p.name !== name);
+  await store.saveState("backtest_presets", items);
+  return items;
 }
 
 // --- alerts ----------------------------------------------------------------------------

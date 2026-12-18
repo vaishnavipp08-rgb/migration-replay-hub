@@ -22,7 +22,7 @@ export function Journal() {
 
   return (
     <>
-      <PageHead title="Journal" sub="Confirmed tickets and closed trades. Closed P/L feeds the daily loss cap." />
+      <PageHead title="Journal" sub="Paper trades opened and closed. Closed P/L feeds the daily loss limit." />
       <ErrorBox error={status.error ?? journal.error ?? close.error} />
       <div className="split">
         <Card title="History">
@@ -31,9 +31,9 @@ export function Journal() {
             <tbody>
               {[...(journal.data ?? [])].reverse().map((e, i) => (
                 <tr key={i}>
-                  <td><Badge tone={e.type === "close" ? tone(e.pnl) : "accent"}>{e.type === "close" ? "Closed" : "Confirmed"}</Badge></td>
-                  <td style={{ textAlign: "left" }}><b>{e.symbol ?? "—"}</b> <span className="small muted">{e.kind ?? e.note ?? ""}</span></td>
-                  <td className={e.type === "close" ? tone(e.pnl) : "text-2"}>{e.type === "close" ? signedRupees(e.pnl) : `risk ${rupees(e.loss_at_stop)}`}</td>
+                  <td><Badge tone={e.type === "close" ? tone(e.pnl) : e.type === "note" ? "warn" : "accent"}>{e.type === "close" ? "Closed" : e.type === "note" ? "Note" : "Opened"}</Badge></td>
+                  <td style={{ textAlign: "left" }}><b>{e.symbol ?? (e.type === "note" ? e.note : "—")}</b> <span className="small muted">{e.type === "note" ? "" : [e.kind, e.reason ?? e.note].filter(Boolean).join(" · ")}</span></td>
+                  <td className={e.type === "close" ? tone(e.pnl) : "text-2"}>{e.type === "close" ? <>{signedRupees(e.pnl)}{e.charges != null && <span className="small muted"> after {rupees(e.charges)} charges</span>}</> : e.type === "note" ? "" : `risk ${rupees(e.loss_at_stop)}`}</td>
                   <td className="muted small">{dateShort(e.ts)} {time(e.ts)}</td>
                 </tr>
               ))}
