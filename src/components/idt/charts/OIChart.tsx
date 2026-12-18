@@ -48,7 +48,12 @@ export function OIChart({ chain, mode = "oi" }: { chain: Chain; mode?: "oi" | "c
           );
         })}
         <line x1={L} x2={W - R} y1={y(0)} y2={y(0)} stroke="var(--border)" />
-        {[{ v: chain.spot, label: "Spot", dash: "4 3", dy: 10 }, { v: chain.max_pain, label: "Max pain", dash: "1 3", dy: 26 }].map((m) => (
+        {([
+          { label: "Spot", dash: "4 3", dy: 10, v: chain.spot },
+          { label: "Max pain", dash: "1 3", dy: 26, v: chain.max_pain },
+        ] as { label: string; dash: string; dy: number; v: number | null }[])
+          .filter((m): m is { label: string; dash: string; dy: number; v: number } => m.v != null && Number.isFinite(m.v))
+          .map((m) => (
           <g key={m.label}>
             <line x1={sx(m.v)} x2={sx(m.v)} y1={T} y2={H - B} stroke="var(--text-2)" strokeDasharray={m.dash} />
             <text x={sx(m.v) + 5} y={T + m.dy} fontSize="12" fill="var(--text-2)" paintOrder="stroke" stroke="var(--surface)" strokeWidth="3">{m.label} {num(m.v, 0)}</text>

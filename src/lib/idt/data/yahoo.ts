@@ -29,8 +29,6 @@ const CHAIN_TTL = 30_000;
 const OPTION_SYMBOL = /^(\S+) (\d{4}-\d{2}-\d{2}) (\d+(?:\.\d+)?) (CE|PE)$/;
 const OPTION_TICK = 0.05;
 
-const chainCache = new Map<string, { at: number; value: Promise<OptionChain> }>();
-
 /** Annualised volatility from daily closes: the sample deviation of the last `n` daily log returns. */
 export function realisedVol(closes: number[], n = 20): number | null {
   const tail = closes.filter((c) => c > 0).slice(-(n + 1));
@@ -108,6 +106,10 @@ export function fillShortGaps(bars: Bar[], barMinutes: number, max = 3): Bar[] {
 
 export class YahooData implements MarketData {
   parallel = true;
+
+  // Chains are kept for a few seconds so one screen does not ask the same chain several times.
+  // Per instance: a second data source (or a test) must never see this one's cached chain.
+  private chainCache = new Map<string, { at: number; value: Promise<OptionChain> }>();
 
   constructor(public instruments: Instruments, private fetchFn: typeof fetch = (input, init) => fetch(input, init), private now: () => number = Date.now,
               private chains: { nse?: NSE | null; riskFree?: number } = {}) {}
@@ -212,7 +214,7 @@ export class YahooData implements MarketData {
     const info = indexInfo(underlying);
     const name = info ? info.name : underlying.toUpperCase().trim();
     const key = `${name}|${expiry}|${this.chains.nse ? "m" : "e"}`;
-    const hit = chainCache.get(key);
+    const hit = this.chainCache.get(key);
     if (hit && this.now() - hit.at < CHAIN_TTL) return hit.value;
     const value = (async () => {
       const r = this.chains.riskFree ?? 0.065;
@@ -235,9 +237,9 @@ export class YahooData implements MarketData {
       }
       return this.modelChain(name, expiry, t, r, reason);
     })();
-    chainCache.set(key, { at: this.now(), value });
-    value.catch(() => chainCache.delete(key));
-    if (chainCache.size > 60) for (const [k, v] of chainCache) if (this.now() - v.at >= CHAIN_TTL) chainCache.delete(k);
+    this.chainCache.set(key, { at: this.now(), value });
+    value.catch(() => this.chainCache.delete(key));
+    if (this.chainCache.size > 60) for (const [k, v] of this.chainCache) if (this.now() - v.at >= CHAIN_TTL) this.chainCache.delete(k);
     return value;
   }
 
