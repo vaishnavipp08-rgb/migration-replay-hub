@@ -41,7 +41,7 @@ const dhanProduct = (product: string) => ({ MIS: "INTRADAY", NRML: "MARGIN", CNC
 
 export class DhanData implements MarketData {
   constructor(public instruments: Instruments, private credentials: () => Promise<[string, string]>,
-              private fetchFn: typeof fetch = fetch, private pause: (ms: number) => Promise<unknown> = sleep) {}
+              private fetchFn: typeof fetch = (input, init) => fetch(input, init), private pause: (ms: number) => Promise<unknown> = sleep) {}
 
   private async throttle(path: string): Promise<void> {
     const family = Object.keys(SPACING).find((k) => path.startsWith(`/${k}`)) ?? "other";

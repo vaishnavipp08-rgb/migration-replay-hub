@@ -76,7 +76,7 @@ export function fillShortGaps(bars: Bar[], barMinutes: number, max = 3): Bar[] {
 export class YahooData implements MarketData {
   parallel = true;
 
-  constructor(public instruments: Instruments, private fetchFn: typeof fetch = fetch, private now: () => number = Date.now) {}
+  constructor(public instruments: Instruments, private fetchFn: typeof fetch = (input, init) => fetch(input, init), private now: () => number = Date.now) {}
 
   private chart(symbol: string, query: string): Promise<J> {
     const url = `${BASE}${encodeURIComponent(ticker(symbol))}?${query}`;

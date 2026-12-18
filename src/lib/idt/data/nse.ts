@@ -14,7 +14,7 @@ export class NSE {
 
   /** `fixture` returns recorded text for a named endpoint (demo mode); otherwise the live site is called. */
   constructor(private userAgent: string, private fixture: ((file: string) => Promise<string>) | null = null,
-              private fetchFn: typeof fetch = fetch, private today: () => string = () => dateOf(Date.now())) {}
+              private fetchFn: typeof fetch = (input, init) => fetch(input, init), private today: () => string = () => dateOf(Date.now())) {}
 
   private headers(): Record<string, string> {
     return { "User-Agent": this.userAgent, Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9",
