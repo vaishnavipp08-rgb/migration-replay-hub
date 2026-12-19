@@ -1,116 +1,62 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { LINK_EXPIRED, LINK_INVALID, readAuthLink, type AuthLink } from "@/lib/idt/auth";
 
-function hasRecoveryParams(): boolean {
-  if (typeof window === "undefined") return false;
-  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const search = new URLSearchParams(window.location.search);
-  return hash.get("type") === "recovery" || search.get("type") === "recovery";
-}
-
-function consumeUrlAuthError(): string | null {
-  if (typeof window === "undefined") return null;
-  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const search = new URLSearchParams(window.location.search);
-  const err = hash.get("error") || search.get("error");
-  const code = hash.get("error_code") || search.get("error_code");
-  const desc = hash.get("error_description") || search.get("error_description");
-  if (!err && !code && !desc) return null;
-
-  // Clean error params from the address bar while keeping the pathname.
-  window.history.replaceState(null, "", window.location.pathname);
-
-  if (code === "otp_expired" || /expired/i.test(desc ?? "")) {
-    return "This password reset link has expired or was already used. Request a new reset link below.";
-  }
-  return desc ? desc.replace(/\+/g, " ") : "This password reset link is invalid. Request a new reset link below.";
-}
-
-function consumeTokenHashRecovery(): string | null {
-  if (typeof window === "undefined") return null;
-  const search = new URLSearchParams(window.location.search);
-  const tokenHash = search.get("token_hash");
-  const type = search.get("type");
-  if (tokenHash && type === "recovery") {
-    search.delete("token_hash");
-    search.delete("type");
-    const nextSearch = search.toString();
-    window.history.replaceState(null, "", window.location.pathname + (nextSearch ? `?${nextSearch}` : ""));
-    return tokenHash;
-  }
-  return null;
-}
+const NO_LINK: AuthLink = { recovery: false, tokenHash: null, error: null };
 
 export interface SessionState {
+  /** undefined while it is being read, null when signed out. */
   session: Session | null | undefined;
-  passwordRecovery: boolean;
-  authUrlError: string | null;
-  clearPasswordRecovery: () => void;
-  clearAuthUrlError: () => void;
+  /** The visitor arrived from a password-reset email and must be shown the new-password form. */
+  recovery: boolean;
+  /** Why the emailed link failed, in plain words. */
+  linkError: string | null;
+  endRecovery: () => void;
 }
 
-/** Tracks the signed-in session, URL auth errors, and whether the user arrived from a Supabase password-recovery link. */
+/** Tracks the signed-in session and whether the visitor arrived from a password-reset email. */
 export function useSessionState(): SessionState {
+  // Read before the sign-in library runs: it removes the link details from the address once it has used them.
+  const [link] = useState<AuthLink>(() => (typeof window === "undefined" ? NO_LINK : readAuthLink(window.location.href)));
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [passwordRecovery, setPasswordRecovery] = useState<boolean>(() => hasRecoveryParams());
-  const [authUrlError, setAuthUrlError] = useState<string | null>(() => consumeUrlAuthError());
+  const [recovery, setRecovery] = useState(link.recovery);
+  const [linkError, setLinkError] = useState(link.error);
 
   useEffect(() => {
-    const recovery = hasRecoveryParams();
-    const tokenHash = consumeTokenHashRecovery();
-
+    if (link.error || link.tokenHash) window.history.replaceState(null, "", window.location.pathname);
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next);
-      if (event === "PASSWORD_RECOVERY") {
-        setPasswordRecovery(true);
-        setAuthUrlError(null);
-      } else if (event === "SIGNED_OUT" || next === null) {
-        setPasswordRecovery(false);
-      }
+      if (event === "PASSWORD_RECOVERY") setRecovery(true);
     });
-
-    if (tokenHash) {
-      setPasswordRecovery(true);
-      void supabase.auth.verifyOtp({ token_hash: tokenHash, type: "recovery" }).then(({ data: d, error }) => {
+    if (link.tokenHash) {
+      void supabase.auth.verifyOtp({ token_hash: link.tokenHash, type: "recovery" }).then(({ data: d, error }) => {
         if (error) {
-          setPasswordRecovery(false);
-          setAuthUrlError(
-            /expired/i.test(error.message)
-              ? "This password reset link has expired or was already used. Request a new reset link below."
-              : error.message || "This password reset link is invalid. Request a new reset link below.",
-          );
-        } else if (d.session) {
-          setSession(d.session);
-        }
+          setLinkError(/expired|invalid/i.test(error.message) ? LINK_EXPIRED : LINK_INVALID);
+          void supabase.auth.getSession().then((r) => setSession(r.data.session));
+        } else setSession(d.session);
       });
     } else {
-      void supabase.auth.getSession().then(({ data: d, error }) => {
+      void supabase.auth.getSession().then(({ data: d }) => {
         setSession(d.session);
-        if (error && recovery) {
-          setPasswordRecovery(false);
-          setAuthUrlError(error.message || "This password reset link is invalid or expired. Request a new reset link below.");
-        } else if (!d.session && !recovery) {
-          setPasswordRecovery(false);
-        }
+        // the link said "reset" but produced no sign-in: it was not accepted
+        if (link.recovery && !d.session) setLinkError(LINK_EXPIRED);
       });
     }
-
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [link]);
 
-  const clearPasswordRecovery = useCallback(() => {
-    setPasswordRecovery(false);
-  }, []);
-
-  const clearAuthUrlError = useCallback(() => {
-    setAuthUrlError(null);
-  }, []);
-
-  return { session, passwordRecovery, authUrlError, clearPasswordRecovery, clearAuthUrlError };
+  const endRecovery = useCallback(() => { setRecovery(false); setLinkError(null); }, []);
+  return { session, recovery, linkError, endRecovery };
 }
 
 /** The signed-in session: undefined while it is being read, null when signed out. */
 export function useSession(): Session | null | undefined {
-  return useSessionState().session;
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
+    void supabase.auth.getSession().then(({ data: d }) => setSession(d.session));
+    return () => data.subscription.unsubscribe();
+  }, []);
+  return session;
 }

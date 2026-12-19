@@ -10,13 +10,12 @@ import { Instruments } from "../data/instruments";
 import { NSE } from "../data/nse";
 import { YahooData } from "../data/yahoo";
 import { indexInfo } from "../engine/market";
-import { MemoryStore } from "../engine/memoryStore";
 import * as svc from "../engine/service";
 import { STRATEGIES } from "../engine/strategy";
 import { DataError, UserError, addDays, at, iso, jsonable, type J } from "../engine/util";
 import { isAbortError } from "@/lib/error-capture";
 import { liveInstrumentLoader } from "./instruments.server";
-import { CloudStore, DhanSessions, demoLoader, localDemoLoader, type Db } from "./store.server";
+import { CloudStore, DhanSessions, demoLoader, type Db } from "./store.server";
 
 export const VERSION = "1.0.0";
 /** Demo mode replays a recorded session with the market clock pinned to this moment. */
@@ -61,8 +60,6 @@ async function authenticate(request: Request, url: URL): Promise<{ db: Db; userI
   }
   return { db, userId };
 }
-
-const localStore = new MemoryStore();
 
 async function buildContext(
   store: svc.Store,
@@ -137,15 +134,6 @@ async function context(db: Db, userId: string): Promise<svc.Ctx> {
     new DhanSessions(userId),
     demoLoader(db),
     liveInstrumentLoader(db),
-  );
-}
-
-async function localContext(): Promise<svc.Ctx> {
-  return buildContext(
-    localStore,
-    localStore,
-    localDemoLoader(),
-    liveInstrumentLoader(null),
   );
 }
 
@@ -304,10 +292,6 @@ async function events(ctx: svc.Ctx, q: URLSearchParams): Promise<Response> {
   return new Response(out, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 }
 
-function hasSupabaseBackend(): boolean {
-  return Boolean(process.env["SUPABASE_URL"] && process.env["SUPABASE_PUBLISHABLE_KEY"]);
-}
-
 export async function handleApi(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api/, "").replace(/\/+$/, "") || "/";
@@ -327,9 +311,6 @@ export async function handleApi(request: Request): Promise<Response> {
         }
       }
       return json(body);
-    }
-    if (!hasSupabaseBackend()) {
-      return await dispatch(await localContext(), request, url, path);
     }
     const { db, userId } = await authenticate(request, url);
     return await dispatch(await context(db, userId), request, url, path);

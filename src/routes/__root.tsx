@@ -3,6 +3,8 @@ import {
   Outlet,
   Link,
   createRootRouteWithContext,
+  useLocation,
+  useNavigate,
   useRouter,
   HeadContent,
   Scripts,
@@ -13,7 +15,9 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import idtCss from "../idt.css?url";
 import { Shell } from "../components/idt/Shell";
-import { SetPasswordScreen, SignIn } from "../components/idt/SignIn";
+import { ResetPassword } from "../components/idt/ResetPassword";
+import { SignIn } from "../components/idt/SignIn";
+import { RESET_PATH } from "../lib/idt/auth";
 import { applyTheme, storedTheme } from "../components/idt/screens/Settings";
 import { useSessionState } from "../hooks/use-session";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -139,7 +143,9 @@ function RootComponent() {
 
 /** The whole app is private: the sign-in screen stands in for every page until someone is signed in. */
 function AppGate() {
-  const { session, passwordRecovery, authUrlError, clearPasswordRecovery, clearAuthUrlError } = useSessionState();
+  const { session, recovery, linkError, endRecovery } = useSessionState();
+  const onResetPage = useLocation({ select: (l) => l.pathname }) === RESET_PATH;
+  const navigate = useNavigate();
   const { queryClient } = Route.useRouteContext();
   useEffect(() => applyTheme(storedTheme()), []);
   const userId = session?.user.id;
@@ -147,8 +153,11 @@ function AppGate() {
     if (!userId) queryClient.clear();
   }, [userId, queryClient]);
   if (session === undefined) return <div className="splash" aria-label="Loading" />;
-  if (passwordRecovery && session) return <SetPasswordScreen onDone={clearPasswordRecovery} />;
-  if (session === null) return <SignIn initialError={authUrlError} onClearInitialError={clearAuthUrlError} />;
+  // A password email always ends here, signed in or not, so it can never drop someone into the app without the form.
+  if (onResetPage || recovery || linkError) {
+    return <ResetPassword session={session} linkError={linkError} onDone={() => { endRecovery(); void navigate({ to: "/", replace: true }); }} />;
+  }
+  if (session === null) return <SignIn />;
   return (
     <Shell>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}

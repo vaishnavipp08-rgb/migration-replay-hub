@@ -16,6 +16,7 @@ import { Route as JournalRouteImport } from './routes/journal'
 import { Route as MoreRouteImport } from './routes/more'
 import { Route as OptionsRouteImport } from './routes/options'
 import { Route as ResearchRouteImport } from './routes/research'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StrategyRouteImport } from './routes/strategy'
 import { Route as TradeRouteImport } from './routes/trade'
@@ -57,6 +58,11 @@ const ResearchRoute = ResearchRouteImport.update({
   path: '/research',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -91,6 +97,7 @@ export interface FileRoutesByFullPath {
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
   '/research': typeof ResearchRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/strategy': typeof StrategyRoute
   '/trade': typeof TradeRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
   '/research': typeof ResearchRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/strategy': typeof StrategyRoute
   '/trade': typeof TradeRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/more': typeof MoreRoute
   '/options': typeof OptionsRoute
   '/research': typeof ResearchRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/strategy': typeof StrategyRoute
   '/trade': typeof TradeRoute
@@ -136,6 +145,7 @@ export interface FileRouteTypes {
     | '/more'
     | '/options'
     | '/research'
+    | '/reset-password'
     | '/settings'
     | '/strategy'
     | '/trade'
@@ -150,6 +160,7 @@ export interface FileRouteTypes {
     | '/more'
     | '/options'
     | '/research'
+    | '/reset-password'
     | '/settings'
     | '/strategy'
     | '/trade'
@@ -164,6 +175,7 @@ export interface FileRouteTypes {
     | '/more'
     | '/options'
     | '/research'
+    | '/reset-password'
     | '/settings'
     | '/strategy'
     | '/trade'
@@ -179,6 +191,7 @@ export interface RootRouteChildren {
   MoreRoute: typeof MoreRoute
   OptionsRoute: typeof OptionsRoute
   ResearchRoute: typeof ResearchRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   SettingsRoute: typeof SettingsRoute
   StrategyRoute: typeof StrategyRoute
   TradeRoute: typeof TradeRoute
@@ -237,6 +250,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -283,6 +303,7 @@ const rootRouteChildren: RootRouteChildren = {
   MoreRoute: MoreRoute,
   OptionsRoute: OptionsRoute,
   ResearchRoute: ResearchRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   SettingsRoute: SettingsRoute,
   StrategyRoute: StrategyRoute,
   TradeRoute: TradeRoute,
