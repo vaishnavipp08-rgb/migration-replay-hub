@@ -76,6 +76,14 @@ describe("backtest", () => {
     expect(r.summary.charges).toBeGreaterThan(0);
   });
 
+  it("counts slippage in the risk per unit, so a stopped trade stays inside the max loss", () => {
+    const day = session("2026-10-05", [[100, 102.2, 100, 102], [101.8, 102, 99.9, 100]]);
+    const r = bt.run({ ...base, to: "2026-10-05", slippage_pct: 0.5 }, day);
+    const t = r.trades[0];
+    expect(t.result).toBe("stop");
+    expect(Math.abs(t.net)).toBeLessThanOrEqual(1000.5);
+  });
+
   it("never lets later days change an earlier day", () => {
     const all = bt.run({ ...base, costs: true }, bars());
     const firstOnly = bt.run({ ...base, costs: true, to: "2026-10-05" }, bars().filter((b) => b.t < at("2026-10-06", "09:15")));
