@@ -92,6 +92,9 @@ export class DhanSessions implements SessionStore {
   }
 
   load(): Promise<DhanSession | null> {
+    if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_SERVICE_ROLE_KEY"]) {
+      return Promise.resolve(null);
+    }
     this.loaded ??= (async () => {
       const { data, error } = await (await this.admin()).from("idt_secrets").select("dhan_session").eq("user_id", this.userId).maybeSingle();
       if (error) fail("read the Dhan session", error);
@@ -102,6 +105,13 @@ export class DhanSessions implements SessionStore {
   }
 
   async save(session: DhanSession | null): Promise<void> {
+    if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_SERVICE_ROLE_KEY"]) {
+      if (session === null) {
+        this.loaded = Promise.resolve(null);
+        return;
+      }
+      throw new DataError("Add SUPABASE_SERVICE_ROLE_KEY in your project environment settings to save Dhan broker sessions.");
+    }
     const { error } = await (await this.admin()).from("idt_secrets")
       .upsert({ user_id: this.userId, dhan_session: session as J, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
     if (error) fail("save the Dhan session", error);
@@ -113,13 +123,34 @@ const demoFiles = new Map<string, string>();
 
 /** Recorded market data for demo mode. Files are public sample data, so they are cached for every request. */
 export function demoLoader(db: Db): (rel: string) => Promise<string> {
+  const local = localDemoLoader();
   return async (rel) => {
     const hit = demoFiles.get(rel);
     if (hit !== undefined) return hit;
     const { data, error } = await db.from("idt_demo_files").select("content").eq("path", rel).maybeSingle();
-    if (error) fail("read the demo data", error);
-    if (!data) throw new DataError(`No demo data for this (${rel}). Connect Dhan in Settings for live data.`);
-    demoFiles.set(rel, data.content);
-    return data.content;
+    if (!error && data) {
+      demoFiles.set(rel, data.content);
+      return data.content;
+    }
+    return local(rel);
   };
 }
+
+/** Local fallback demo loader reading recorded market files from tests/fixtures/data. */
+export function localDemoLoader(): (rel: string) => Promise<string> {
+  return async (rel) => {
+    const hit = demoFiles.get(rel);
+    if (hit !== undefined) return hit;
+    const { readFile } = await import("node:fs/promises");
+    const path = await import("node:path");
+    const full = path.resolve(process.cwd(), "tests/fixtures/data", rel);
+    try {
+      const content = await readFile(full, "utf8");
+      demoFiles.set(rel, content);
+      return content;
+    } catch {
+      throw new DataError(`No demo data for this (${rel}). Connect Dhan in Settings for live data.`);
+    }
+  };
+}
+

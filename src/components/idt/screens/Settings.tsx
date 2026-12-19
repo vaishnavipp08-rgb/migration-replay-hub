@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/hooks/use-session";
+import { isSupabaseConfigured, supabase } from "@/integrations/supabase/client";
 import { signOut } from "../Shell";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/idt/api";
@@ -35,6 +36,10 @@ export function Settings() {
   const session = useSession();
   const [theme, setTheme] = useState<Theme>(storedTheme());
   const [draft, setDraft] = useState<Record<string, string | number | boolean>>({});
+  const [pwOpen, setPwOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const cfg = useQuery({ queryKey: ["config"], queryFn: () => api<Config>("/config"), retry: false });
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/status"), retry: false });
   useEffect(() => { if (cfg.data) setDraft(cfg.data.config); }, [cfg.data]);
@@ -77,7 +82,55 @@ export function Settings() {
         <Card title="Account">
           <div className="stack">
             <span className="text-2">{session?.user.email ?? "Signed in"}</span>
-            <div><button className="btn btn-sm" onClick={() => void signOut(() => qc.clear())}>Sign out</button></div>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn btn-sm" onClick={() => void signOut(() => qc.clear())}>Sign out</button>
+              {isSupabaseConfigured() && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setPwOpen(!pwOpen); setPwMsg(null); }}>
+                  {pwOpen ? "Cancel" : "Set / change password"}
+                </button>
+              )}
+            </div>
+            {pwOpen && (
+              <form
+                className="stack"
+                style={{ gap: 8 }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPwMsg(null);
+                  if (newPassword.length < 8) {
+                    setPwMsg({ ok: false, text: "Password must be at least 8 characters." });
+                    return;
+                  }
+                  setPwBusy(true);
+                  try {
+                    const { error } = await supabase.auth.updateUser({ password: newPassword });
+                    if (error) setPwMsg({ ok: false, text: error.message });
+                    else {
+                      setPwMsg({ ok: true, text: "Password updated." });
+                      setNewPassword("");
+                      setPwOpen(false);
+                    }
+                  } finally {
+                    setPwBusy(false);
+                  }
+                }}
+              >
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="New password (min 8 chars)"
+                  minLength={8}
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+                <button className="btn btn-sm btn-primary" disabled={pwBusy}>
+                  {pwBusy ? "Saving..." : "Save password"}
+                </button>
+              </form>
+            )}
+            {pwMsg && <div className={pwMsg.ok ? "banner pass small" : "error"}>{pwMsg.text}</div>}
           </div>
         </Card>
         <Card title="Appearance">

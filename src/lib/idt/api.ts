@@ -43,7 +43,10 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
       },
       ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
     });
-  } catch {
+  } catch (err) {
+    if (rest.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw err;
+    }
     // the browser could not reach the server at all (offline, or the connection dropped)
     throw new ApiError("Could not reach the app's server. Check your internet connection, then try again.", 0);
   }

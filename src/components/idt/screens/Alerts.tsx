@@ -1,37 +1,40 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, eventsUrl } from "@/lib/idt/api";
+import { api } from "@/lib/idt/api";
 import type { Alert } from "@/lib/idt/types";
 import { num, time } from "@/lib/idt/format";
 import { Badge, Card, ErrorBox, Loading, PageHead } from "../ui";
 
-/** Subscribes to server-sent alert events; calls onAlert for each fired alert. */
+/** Polls for fired alerts using an AbortController so unmount cancels cleanly without dropping SSE sockets. */
 export function useAlertStream(onAlert: (a: Alert) => void) {
   const [live, setLive] = useState(false);
   useEffect(() => {
-    let es: EventSource | null = null;
     let closed = false;
-    // Each connection carries one check and then ends; a fresh one (with a fresh session token) follows.
-    const connect = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ac = new AbortController();
+
+    const check = async () => {
       if (closed) return;
       try {
-        es = new EventSource(await eventsUrl(15));
-        es.addEventListener("tick", () => setLive(true));
-        es.addEventListener("alert", (e) => onAlert(JSON.parse((e as MessageEvent).data)));
-        es.onerror = () => {
-          es?.close();
-          if (!closed) timer = setTimeout(() => void connect(), 15_000);
-        };
-      } catch {
+        const res = await api<{ fired?: Alert[] }>("/alerts/check", {
+          method: "POST",
+          signal: ac.signal,
+        });
+        if (closed) return;
+        setLive(true);
+        for (const a of res.fired ?? []) onAlert(a);
+      } catch (err) {
+        if (closed || (err instanceof Error && err.name === "AbortError")) return;
         setLive(false);
       }
+      if (!closed) timer = setTimeout(() => void check(), 15_000);
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void connect();
+
+    timer = setTimeout(() => void check(), 500);
     return () => {
       closed = true;
       clearTimeout(timer);
-      es?.close();
+      ac.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -10,11 +10,13 @@ import { Instruments } from "../data/instruments";
 import { NSE } from "../data/nse";
 import { YahooData } from "../data/yahoo";
 import { indexInfo } from "../engine/market";
+import { MemoryStore } from "../engine/memoryStore";
 import * as svc from "../engine/service";
 import { STRATEGIES } from "../engine/strategy";
 import { DataError, UserError, addDays, at, iso, jsonable, type J } from "../engine/util";
+import { isAbortError } from "@/lib/error-capture";
 import { liveInstrumentLoader } from "./instruments.server";
-import { CloudStore, DhanSessions, demoLoader, type Db } from "./store.server";
+import { CloudStore, DhanSessions, demoLoader, localDemoLoader, type Db } from "./store.server";
 
 export const VERSION = "1.0.0";
 /** Demo mode replays a recorded session with the market clock pinned to this moment. */
@@ -60,33 +62,91 @@ async function authenticate(request: Request, url: URL): Promise<{ db: Db; userI
   return { db, userId };
 }
 
-async function context(db: Db, userId: string): Promise<svc.Ctx> {
+const localStore = new MemoryStore();
+
+async function buildContext(
+  store: svc.Store,
+  sessions: { load(): Promise<any>; save(s: any): Promise<void> },
+  loadDemo: (rel: string) => Promise<string>,
+  loadInstruments: (key: string) => Promise<unknown[]>,
+): Promise<svc.Ctx> {
   const env = dhanEnv();
-  const store = new CloudStore(db, userId);
-  const sessions = new DhanSessions(userId);
   const cfg = await svc.loadConfig(store, false);
   // Prices: the recorded practice session when the owner picked it, else Dhan when it is set up, else the free delayed feed.
   const source = svc.SOURCES[cfg.data_source === "demo" ? "demo" : env.clientId ? "dhan" : "yahoo"];
   cfg.data_provider = source.id === "demo" ? "fixture" : source.id;
   if (source.id === "demo") {
-    const load = demoLoader(db);
-    return { cfg, now: DEMO_NOW, data: new FixtureData(load, cfg.index_ids ?? {}), nse: new NSE(cfg.nse_user_agent, (f) => load(`nse/${f}`)),
-             store, demo: true, source, dhanEnv: env, dhanSessions: sessions };
+    return {
+      cfg,
+      now: DEMO_NOW,
+      data: new FixtureData(loadDemo, cfg.index_ids ?? {}),
+      nse: new NSE(cfg.nse_user_agent, (f) => loadDemo(`nse/${f}`)),
+      store,
+      demo: true,
+      source,
+      dhanEnv: env,
+      dhanSessions: sessions,
+    };
   }
   const now = Date.now();
   if (source.id === "yahoo") {
     const nse = new NSE(cfg.nse_user_agent);
-    const data = new YahooData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}), undefined, undefined,
-                               { nse, riskFree: Number(cfg.risk_free_rate) });
-    return { cfg, now, data, nse, store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
+    const data = new YahooData(
+      new Instruments(loadInstruments, cfg.index_ids ?? {}),
+      undefined,
+      undefined,
+      { nse, riskFree: Number(cfg.risk_free_rate) },
+    );
+    return {
+      cfg,
+      now,
+      data,
+      nse,
+      store,
+      demo: false,
+      source,
+      dhanEnv: env,
+      dhanSessions: sessions,
+    };
   }
   const credentials = async (): Promise<[string, string]> => {
     const creds = currentCredentials(env, await sessions.load(), Date.now());
     if (!creds) throw new DataError("Dhan is not connected. Enter today's TOTP in Settings.");
     return creds;
   };
-  const data = new DhanData(new Instruments(liveInstrumentLoader(db), cfg.index_ids ?? {}), credentials);
-  return { cfg, now, data, nse: new NSE(cfg.nse_user_agent), store, demo: false, source, dhanEnv: env, dhanSessions: sessions };
+  const data = new DhanData(
+    new Instruments(loadInstruments, cfg.index_ids ?? {}),
+    credentials,
+  );
+  return {
+    cfg,
+    now,
+    data,
+    nse: new NSE(cfg.nse_user_agent),
+    store,
+    demo: false,
+    source,
+    dhanEnv: env,
+    dhanSessions: sessions,
+  };
+}
+
+async function context(db: Db, userId: string): Promise<svc.Ctx> {
+  return buildContext(
+    new CloudStore(db, userId),
+    new DhanSessions(userId),
+    demoLoader(db),
+    liveInstrumentLoader(db),
+  );
+}
+
+async function localContext(): Promise<svc.Ctx> {
+  return buildContext(
+    localStore,
+    localStore,
+    localDemoLoader(),
+    liveInstrumentLoader(null),
+  );
 }
 
 // --- input helpers ---------------------------------------------------------------------
@@ -244,6 +304,10 @@ async function events(ctx: svc.Ctx, q: URLSearchParams): Promise<Response> {
   return new Response(out, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 }
 
+function hasSupabaseBackend(): boolean {
+  return Boolean(process.env["SUPABASE_URL"] && process.env["SUPABASE_PUBLISHABLE_KEY"]);
+}
+
 export async function handleApi(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api/, "").replace(/\/+$/, "") || "/";
@@ -263,6 +327,9 @@ export async function handleApi(request: Request): Promise<Response> {
         }
       }
       return json(body);
+    }
+    if (!hasSupabaseBackend()) {
+      return await dispatch(await localContext(), request, url, path);
     }
     const { db, userId } = await authenticate(request, url);
     return await dispatch(await context(db, userId), request, url, path);
@@ -298,6 +365,7 @@ export async function dispatch(ctx: svc.Ctx, request: Request, url: URL, path: s
 }
 
 function failure(e: unknown): Response {
+  if (isAbortError(e)) return new Response(null, { status: 499 });
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   if (e instanceof UserError) return json({ error: e.message }, 400);
   if (e instanceof URIError) return json({ error: "that address is not valid" }, 400);

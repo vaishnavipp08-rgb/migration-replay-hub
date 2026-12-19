@@ -49,24 +49,49 @@ function isErrorLike(value: unknown): value is Error {
   return value instanceof Error;
 }
 
+export function isAbortError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < CAUSE_DEPTH_LIMIT && current != null; depth++) {
+    if (!(current instanceof Error)) break;
+    const code = (current as { code?: unknown }).code;
+    if (
+      current.name === "AbortError" ||
+      current.message === "aborted" ||
+      code === "ECONNRESET" ||
+      code === "ERR_STREAM_PREMATURE_CLOSE"
+    ) {
+      return true;
+    }
+    current = current.cause;
+  }
+  return false;
+}
+
 // Wrap console.error so errors logged by any layer — including h3's internal
 // unhandled-error logging, which this file cannot hook directly — are both
 // recorded for consumeLastCapturedError and expanded before serialization.
 const originalConsoleError = console.error.bind(console);
 console.error = (...args: unknown[]) => {
+  let hasAbort = false;
   const expanded = args.map((arg) => {
     if (!isErrorLike(arg)) return arg;
+    if (isAbortError(arg)) hasAbort = true;
     record(arg);
     return describeError(arg);
   });
+  if (hasAbort) return;
   originalConsoleError(...expanded);
 };
 
 if (typeof globalThis.addEventListener === "function") {
-  globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
-  globalThis.addEventListener("unhandledrejection", (event) =>
-    record((event as PromiseRejectionEvent).reason),
-  );
+  globalThis.addEventListener("error", (event) => {
+    const err = (event as ErrorEvent).error ?? event;
+    if (!isAbortError(err)) record(err);
+  });
+  globalThis.addEventListener("unhandledrejection", (event) => {
+    const reason = (event as PromiseRejectionEvent).reason;
+    if (!isAbortError(reason)) record(reason);
+  });
 }
 
 export function consumeLastCapturedError(): unknown {
