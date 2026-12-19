@@ -166,10 +166,11 @@ export function run(a: BacktestArgs, bars: Bar[], cfg: J = {}): J {
     }
     const s = sign(side);
     const entryFill = rnd(e * (1 + s * slip));
-    const riskUnit = Math.abs(entryFill - stop) * a.lot_size;
+    const stopFill = rnd(stop * (1 - s * slip));
+    // Risk per unit uses the fills, not the planned levels: slippage widens the distance to the stop.
+    const riskUnit = Math.abs(entryFill - stopFill) * a.lot_size;
     let units = Math.floor(budget / riskUnit);
     units = Math.min(units, Math.floor((equity * a.leverage_cap) / (entryFill * a.lot_size)));
-    const stopFill = rnd(stop * (1 - s * slip));
     while (units >= 1 && riskUnit * units + charges(a, cfg, side, entryFill, stopFill, units * a.lot_size) > budget) units--;
     if (units < 1) {
       skipped.push({ day, reason: `one ${a.kind === "future" ? "lot" : "share"} risks Rs ${rnd(riskUnit)} at the stop, more than the budget of Rs ${rnd(budget)} or the capital allows` });
