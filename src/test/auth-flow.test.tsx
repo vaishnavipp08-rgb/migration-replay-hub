@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangePassword } from "@/components/idt/ChangePassword";
 import { ResetPassword, ResetRequest } from "@/components/idt/ResetPassword";
 import { supabase } from "@/integrations/supabase/client";
-import { LINK_EXPIRED, passwordProblem, readAuthLink } from "@/lib/idt/auth";
+import { LINK_EXPIRED, PUBLIC_APP_URL, authSiteUrl, passwordProblem, readAuthLink, resetRedirectUrl } from "@/lib/idt/auth";
 
 const session = { user: { id: "u1", email: "owner@example.com" } } as unknown as Session;
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -30,6 +30,14 @@ describe("emailed password links", () => {
     expect(readAuthLink("https://app.test/markets/NIFTY?x=1")).toEqual({ recovery: false, tokenHash: null, error: null });
   });
 
+  it("uses the configured public site for reset links", () => {
+    vi.stubEnv("VITE_APP_URL", "https://desk.example.com/");
+    expect(authSiteUrl()).toBe("https://desk.example.com");
+    expect(resetRedirectUrl()).toBe("https://desk.example.com/reset-password");
+    vi.unstubAllEnvs();
+    expect(PUBLIC_APP_URL).toBe("https://migration-replay-hub.lovable.app");
+  });
+
   it("needs 8 characters and two matching entries", () => {
     expect(passwordProblem("short", "short")).toMatch(/at least 8/);
     expect(passwordProblem("longenough1", "longenough2")).toMatch(/do not match/);
@@ -43,7 +51,7 @@ describe("reset screens", () => {
     render(<ResetRequest />);
     type("Email", "  owner@example.com ");
     fireEvent.click(screen.getByRole("button", { name: "Send password link" }));
-    await waitFor(() => expect(spy).toHaveBeenCalledWith("owner@example.com", { redirectTo: `${window.location.origin}/reset-password` }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("owner@example.com", { redirectTo: resetRedirectUrl() }));
     expect(await screen.findByRole("status")).toHaveTextContent(/newest email/);
   });
 

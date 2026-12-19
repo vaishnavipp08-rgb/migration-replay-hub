@@ -3,6 +3,36 @@ import { supabase } from "@/integrations/supabase/client";
 
 export const RESET_PATH = "/reset-password";
 export const MIN_PASSWORD = 8;
+/** The deployed site that emailed links must open. */
+export const PUBLIC_APP_URL = "https://migration-replay-hub.lovable.app";
+const RECOVERY_KEY = "idt.auth.password-recovery";
+
+/** The site address to put in emails: the public site, except when testing on this computer. */
+export function authSiteUrl(): string {
+  const configured = (import.meta.env["VITE_APP_URL"] as string | undefined)?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window === "undefined") return PUBLIC_APP_URL;
+  const { hostname, origin } = window.location;
+  if (hostname === "localhost" || hostname === "127.0.0.1") return origin;
+  return PUBLIC_APP_URL;
+}
+
+/** Where the password-reset email link opens. */
+export function resetRedirectUrl(): string {
+  return `${authSiteUrl()}${RESET_PATH}`;
+}
+
+/** Remembers that the visitor still has to choose a new password, even after a page reload. */
+export function markRecoveryPending(pending: boolean): void {
+  try {
+    if (pending) sessionStorage.setItem(RECOVERY_KEY, "1");
+    else sessionStorage.removeItem(RECOVERY_KEY);
+  } catch { /* storage can be off; the page still works */ }
+}
+
+export function isRecoveryPending(): boolean {
+  try { return sessionStorage.getItem(RECOVERY_KEY) === "1"; } catch { return false; }
+}
 
 export const LINK_EXPIRED = "This password link has expired or was already used. Each link works once, and a newer email cancels the older ones. Send yourself a new link below and open the newest email.";
 export const LINK_INVALID = "This password link could not be used. Send yourself a new link below and open the newest email.";
@@ -42,7 +72,7 @@ export function passwordProblem(password: string, confirm: string): string | nul
 
 /** Emails a reset link that opens this site's own "Set a new password" page. */
 export async function requestPasswordReset(email: string): Promise<string | null> {
-  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}${RESET_PATH}` });
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: resetRedirectUrl() });
   if (!error) return null;
   if (error.status === 429 || /rate limit|security purposes/i.test(error.message)) {
     return "Too many emails were requested in a short time. Wait a few minutes, then try once more.";

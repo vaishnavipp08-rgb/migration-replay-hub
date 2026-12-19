@@ -2,7 +2,7 @@ import { useState } from "react";
 import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { lovable } from "@/integrations/lovable/index";
 import { supabase } from "@/integrations/supabase/client";
-import { MIN_PASSWORD } from "@/lib/idt/auth";
+import { MIN_PASSWORD, authSiteUrl } from "@/lib/idt/auth";
 import { ResetRequest } from "./ResetPassword";
 import { Icons, Spinner } from "./ui";
 
@@ -28,7 +28,7 @@ export function SignIn() {
 
   const oauth = async (provider: "google" | "lovable") => {
     setError(null);
-    const result = await lovable.auth.signInWithOAuth(provider, { redirect_uri: window.location.origin });
+    const result = await lovable.auth.signInWithOAuth(provider, { redirect_uri: authSiteUrl() });
     if (result.error) setError(result.error.message || "Sign-in did not complete. Please try again.");
   };
 
@@ -54,7 +54,7 @@ export function SignIn() {
           setError("This email has not been confirmed yet. Open the confirmation email we sent, then sign in.");
         } else setError(err.message);
       } else {
-        const { data, error: err } = await supabase.auth.signUp({ email: cleanEmail, password, options: { emailRedirectTo: window.location.origin } });
+        const { data, error: err } = await supabase.auth.signUp({ email: cleanEmail, password, options: { emailRedirectTo: authSiteUrl() } });
         if (err) setError(err.message);
         else if (data.user && data.user.identities?.length === 0) {
           setNotice("An account with this email already exists. Use the Google button, or \"Forgot or never set a password?\" to create a password for it.");

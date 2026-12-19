@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
-import { LINK_EXPIRED, LINK_INVALID, readAuthLink, type AuthLink } from "@/lib/idt/auth";
+import { LINK_EXPIRED, LINK_INVALID, isRecoveryPending, markRecoveryPending, readAuthLink, type AuthLink } from "@/lib/idt/auth";
 
 const NO_LINK: AuthLink = { recovery: false, tokenHash: null, error: null };
 
@@ -20,21 +20,29 @@ export function useSessionState(): SessionState {
   // Read before the sign-in library runs: it removes the link details from the address once it has used them.
   const [link] = useState<AuthLink>(() => (typeof window === "undefined" ? NO_LINK : readAuthLink(window.location.href)));
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [recovery, setRecovery] = useState(link.recovery);
+  const [recovery, setRecovery] = useState(() => link.recovery || (!link.error && !link.tokenHash && isRecoveryPending()));
   const [linkError, setLinkError] = useState(link.error);
 
   useEffect(() => {
     if (link.error || link.tokenHash) window.history.replaceState(null, "", window.location.pathname);
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next);
-      if (event === "PASSWORD_RECOVERY") setRecovery(true);
+      if (event === "PASSWORD_RECOVERY") {
+        markRecoveryPending(true);
+        setRecovery(true);
+      }
     });
     if (link.tokenHash) {
       void supabase.auth.verifyOtp({ token_hash: link.tokenHash, type: "recovery" }).then(({ data: d, error }) => {
         if (error) {
+          markRecoveryPending(false);
           setLinkError(/expired|invalid/i.test(error.message) ? LINK_EXPIRED : LINK_INVALID);
           void supabase.auth.getSession().then((r) => setSession(r.data.session));
-        } else setSession(d.session);
+        } else {
+          markRecoveryPending(true);
+          setRecovery(true);
+          setSession(d.session);
+        }
       });
     } else {
       void supabase.auth.getSession().then(({ data: d }) => {
@@ -46,7 +54,11 @@ export function useSessionState(): SessionState {
     return () => data.subscription.unsubscribe();
   }, [link]);
 
-  const endRecovery = useCallback(() => { setRecovery(false); setLinkError(null); }, []);
+  const endRecovery = useCallback(() => {
+    markRecoveryPending(false);
+    setRecovery(false);
+    setLinkError(null);
+  }, []);
   return { session, recovery, linkError, endRecovery };
 }
 
